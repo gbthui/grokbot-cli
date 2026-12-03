@@ -1,0 +1,976 @@
+[list_separator]
+other = ", "
+
+[help_usage]
+other = '''grokbot — CLI client dùng lại phiên đăng nhập của ứng dụng desktop Grok Bot cục bộ
+
+Cách dùng
+  grokbot whoami
+  grokbot config [init [--force] | path]
+  grokbot box
+  grokbot agents
+  grokbot create <tên> [mô-tả]
+  grokbot delete --agent <tên-hoặc-id>
+  grokbot send [--agent <tên-hoặc-id>] [--from <bot-gửi> [--to <bot-nhận>]] [--attach <đường-dẫn-tệp>]... [--reply-to <id-mục> [--quote <trích-dẫn>]] [--wait] [--timeout <giây>] [<tin-nhắn>]
+  grokbot agent-send --from <bot-gửi> --to <bot-nhận> [--reply-to <id-mục>] [--wait] [--timeout <giây>] <tin-nhắn>
+  grokbot wait [--agent <tên-hoặc-id>] [--nonce <nonce>] [--timeout <giây>]
+  grokbot tail [--agent <tên-hoặc-id>] [--limit <số-lượng>]
+  grokbot stop [--agent <tên-hoặc-id>]
+  grokbot pending [--agent <tên-hoặc-id>]
+  grokbot reply [--agent <tên-hoặc-id>] [--entry <id-mục>] [--wait] [--timeout <giây>] <tùy-chọn-hoặc-văn-bản>
+  grokbot allow [--agent <tên-hoặc-id>] [--entry <id-mục>] [--always] [--wait] [--timeout <giây>]
+  grokbot deny [--agent <tên-hoặc-id>] [--entry <id-mục>] [--wait] [--timeout <giây>]
+  grokbot health
+  grokbot call [--backend] <lệnh> [--body <JSON>] [--unsafe]
+
+Tùy chọn chung
+  --config <đường-dẫn>  Đường dẫn tệp cấu hình TOML (mặc định ~/.grokbot/config.toml, hoặc GROKBOT_CONFIG)
+  --proxy <proxy>       Ghi đè proxy cho lệnh này (http://127.0.0.1:10808, socks5://127.0.0.1:10808, direct, system, env, auto)
+  --lang <ngôn-ngữ>     Đặt ngôn ngữ hiển thị (ví dụ: en, zh-CN, vi, auto; cũng hỗ trợ GROKBOT_LANG hoặc config.toml)
+  --debug               Ghi debug log ra stderr (cũng hỗ trợ GROKBOT_DEBUG; xuất JSONL khi dùng với --json hoặc GROKBOT_LOG_FORMAT=json)
+  --log-level <mức>     Đặt mức log (silent, warn, debug; cũng hỗ trợ GROKBOT_LOG_LEVEL hoặc config.toml)
+  --json                Xuất định dạng JSON
+
+Ghi chú
+  Thông tin xác thực được đọc từ ứng dụng Grok Bot đã đăng nhập trên máy; access token không bao giờ được in ra.
+  agents và create hỗ trợ các bí danh tương ứng là list và new.
+  Phiên có dấu * là bot được chọn gần nhất trong ứng dụng desktop; chỉ định bot đích bằng --agent (hoặc -a).
+  --wait chờ lượt hiện tại kết thúc (mặc định --timeout 180s); nếu xuất hiện tùy chọn chờ trả lời hoặc thẻ phê duyệt, lệnh sẽ trả về sớm và liệt kê chúng.
+  allow mặc định chỉ phê duyệt thao tác này một lần; thêm --always để cho phép vĩnh viễn các thao tác tương tự; deny từ chối thao tác này.
+'''
+
+[template_config]
+other = '''# Tệp cấu hình Grok Bot CLI
+# Đường dẫn mặc định: ~/.grokbot/config.toml
+# Cũng có thể chỉ định qua --config <đường-dẫn> hoặc biến môi trường GROKBOT_CONFIG
+
+# Thư mục dữ liệu Grok Bot desktop (để trống để dùng mặc định của hệ điều hành: Windows %APPDATA%\Grok Bot, macOS ~/Library/Application Support/Grok Bot, Linux $XDG_CONFIG_HOME/Grok Bot hoặc ~/.config/Grok Bot)
+app_data_dir = ""
+
+# URL endpoint Connect RPC của backend
+backend_url = "https://api2.cursor.sh"
+
+# Ngôn ngữ hiển thị: để trống hoặc đặt "auto" để theo locale của hệ điều hành (quay về "en" nếu không được hỗ trợ)
+# Cũng có thể ghi đè qua --lang <ngôn-ngữ> hoặc biến môi trường GROKBOT_LANG
+lang = ""
+
+# Mức log: để trống mặc định là "warn" ở bản build release và "debug" ở bản build debug
+# Giá trị: "silent" (không ghi log), "warn" (fallback, thiếu nội dung, lỗi ghi lại token và quá giờ/lỗi khi chờ), "debug" (chi tiết request và stream)
+# Cũng có thể ghi đè qua --debug, --log-level <mức>, hoặc GROKBOT_DEBUG / GROKBOT_LOG_LEVEL (đặt định dạng qua GROKBOT_LOG_FORMAT=text|json)
+log_level = ""
+
+[proxy]
+# Chế độ proxy:
+#   "auto"   - Dùng url bên dưới nếu đã đặt; nếu không sẽ kiểm tra HTTPS_PROXY / ALL_PROXY / HTTP_PROXY, proxy hệ thống Windows và các cổng proxy cục bộ phổ biến (mặc định)
+#   "fixed"  - Luôn dùng url bên dưới (hoặc cấu hình riêng cho backend / gateway)
+#   "system" - Chỉ đọc proxy hệ thống Windows (HKCU Internet Settings)
+#   "env"    - Chỉ dùng các biến môi trường HTTPS_PROXY / ALL_PROXY / HTTP_PROXY / NO_PROXY
+#   "direct" - Kết nối trực tiếp không qua proxy
+mode = "auto"
+
+# URL proxy chung; hỗ trợ http://, https://, socks5://, socks5h://
+# Ví dụ: "http://127.0.0.1:10808" hoặc "socks5://127.0.0.1:10808"
+url = ""
+
+# Tùy chọn: chỉ định proxy riêng cho backend và gateway (ưu tiên hơn mode và url)
+# Nhận URL proxy, hoặc "direct" / "system" / "env"; để trống để dùng cấu hình chung ở trên
+# backend trỏ tới api2.cursor.sh; gateway trỏ tới sandbox gateway do EnsureSandBox trả về
+backend = ""
+gateway = ""
+
+# Danh sách bỏ qua proxy phân tách bằng dấu phẩy hoặc chấm phẩy (tên miền, .hậu-tố, IP, CIDR, 127.*, <local>)
+no_proxy = "localhost,127.0.0.1,::1"
+'''
+
+[err_invalid_locale]
+other = "ngôn ngữ không được hỗ trợ {{.Value}} (cần \"auto\" hoặc một trong: {{.Supported}})"
+
+[err_invalid_locale_source]
+other = "ngôn ngữ {{.Target}} không hợp lệ: {{.Value}} (cần \"auto\" hoặc một trong: {{.Supported}})"
+
+[err_wait_session_uninitialized]
+other = "phiên chờ chưa được khởi tạo."
+
+[turn_timeout_notice]
+other = "Hết thời gian chờ (tác vụ từ xa vẫn đang chạy và chưa bị ngắt); kết quả đã nhận tính đến hiện tại:"
+
+[turn_timeout_hint_nonce]
+other = "Chạy grokbot wait --nonce {{.Nonce}} sau để tiếp tục nhận kết quả."
+
+[turn_timeout_hint_no_nonce]
+other = "Chạy grokbot wait, grokbot pending hoặc grokbot tail sau để kiểm tra trạng thái và kết quả mới nhất."
+
+[turn_needs_you_notice]
+other = "Lượt hiện tại đang tạm dừng với các yêu cầu chờ xử lý từ người dùng:"
+
+[turn_failure_notice]
+other = "Lượt hiện tại thất bại: {{.Summary}}"
+
+[cmd_config_init_done]
+other = "Đã ghi tệp cấu hình mặc định: {{.Path}}"
+
+[config_state_uncreated]
+other = "chưa tạo (đang dùng mặc định; chạy grokbot config init để tạo)"
+
+[config_state_loaded]
+other = "đã tải"
+
+[config_line_config]
+other = "Cấu hình       {{.Path}} ({{.State}})"
+
+[config_line_data]
+other = "Dữ liệu        {{.AppDataDir}}"
+
+[config_line_backend]
+other = "Backend        {{.BackendURL}}"
+
+[config_line_language]
+other = "Ngôn ngữ       {{.Locale}}  [{{.Source}}]"
+
+[config_line_log]
+other = "Log            {{.Level}}  [{{.Source}}]"
+
+[config_line_proxy_mode]
+other = "Chế độ proxy   {{.Mode}}"
+
+[config_line_proxy_backend]
+other = "Proxy backend  {{.Proxy}}  [{{.Source}}]"
+
+[config_line_proxy_gateway]
+other = "Proxy gateway  {{.Proxy}}  [{{.Source}}]"
+
+[unknown]
+other = "không rõ"
+
+[whoami_no_email]
+other = "(không có email)"
+
+[whoami_line_account]
+other = "Tài khoản  {{.Email}}"
+
+[whoami_line_team]
+other = "Nhóm       {{.TeamID}}"
+
+[whoami_line_expires]
+other = "Hết hạn    {{.Expires}}"
+
+[usage_create]
+other = "cách dùng: grokbot create <tên> [mô-tả]"
+
+[cmd_create_done]
+other = "Đã tạo {{.Name}}  {{.ID}}"
+
+[box_token_missing]
+other = "thiếu"
+
+[box_token_ready]
+other = "có sẵn"
+
+[box_line_host]
+other = "Host        {{.Host}}"
+
+[box_line_state]
+other = "Trạng thái  {{.State}}"
+
+[box_line_cluster]
+other = "Cluster     {{.Cluster}}"
+
+[box_line_token]
+other = "Token       {{.Token}}"
+
+[health_ok]
+other = "Gateway hoạt động bình thường"
+
+[health_unhealthy]
+other = "Gateway gặp sự cố"
+
+[err_agent_send_missing_from]
+other = "phải chỉ định bot gửi bằng --from <bot-gửi>."
+
+[err_agent_send_missing_to]
+other = "phải chỉ định bot nhận bằng --to hoặc --agent."
+
+[err_agent_send_no_attach]
+other = "tin nhắn giữa các bot không hỗ trợ tệp đính kèm; hãy bỏ --attach."
+
+[err_agent_send_no_quote]
+other = "tin nhắn giữa các bot không hỗ trợ --quote."
+
+[err_missing_message_text]
+other = "vui lòng nhập nội dung tin nhắn cần gửi."
+
+[err_agent_send_refused]
+other = "backend từ chối chuyển tin nhắn giữa các bot: {{.Code}}"
+
+[cmd_agent_send_done]
+other = "Đã gửi từ {{.From}} đến {{.To}} ({{.Code}})"
+
+[err_delete_missing_target]
+other = "xóa yêu cầu phải chỉ định đối tượng: grokbot delete --agent <tên-hoặc-id>"
+
+[cmd_delete_done]
+other = "Đã xóa {{.Name}}"
+
+[cmd_stop_done]
+other = "Đã dừng {{.Name}}"
+
+[cmd_stop_not_running]
+other = "{{.Name}} hiện không chạy"
+
+[err_widget_invalid_option]
+other = "tùy chọn không hợp lệ; các giá trị khả dụng: {{.Options}}"
+
+[usage_reply]
+other = "cách dùng: grokbot reply <tùy-chọn-hoặc-văn-bản>"
+
+[err_reply_submit_failed]
+other = "gửi thất bại: {{.Reason}}"
+
+[err_reply_not_accepted]
+other = "gửi thất bại: máy chủ không chấp nhận phản hồi."
+
+[cmd_reply_done]
+other = "Đã trả lời: {{.Value}}"
+
+[err_card_desktop_only]
+other = "yêu cầu phê duyệt này phải được xử lý trong ứng dụng desktop Grok Bot."
+
+[err_card_missing_request_id]
+other = "yêu cầu này thiếu requestId nên không thể gửi."
+
+[err_approval_refused]
+other = "máy chủ từ chối yêu cầu phê duyệt: {{.Reason}}"
+
+[err_approval_not_accepted]
+other = "máy chủ không chấp nhận yêu cầu phê duyệt."
+
+[cmd_allow_done]
+other = "Đã cho phép {{.EntryID}} ({{.Resolution}})"
+
+[cmd_deny_done]
+other = "Đã từ chối {{.EntryID}} ({{.Resolution}})"
+
+[err_attach_empty_path]
+other = "vui lòng chỉ định đường dẫn tệp hợp lệ cho --attach."
+
+[err_send_empty]
+other = "vui lòng nhập nội dung tin nhắn hoặc chỉ định tệp đính kèm bằng --attach."
+
+[err_quote_requires_reply_to]
+other = "--quote phải dùng cùng với --reply-to."
+
+[err_send_failed_reason]
+other = "gửi tin nhắn thất bại: {{.Reason}}"
+
+[err_send_failed]
+other = "gửi tin nhắn thất bại."
+
+[err_send_unknown_delivery]
+other = "backend trả về trạng thái gửi không xác định: {{.Delivery}}"
+
+[err_send_rejected_code]
+other = "máy chủ từ chối tin nhắn: {{.Code}}"
+
+[err_send_rejected]
+other = "máy chủ từ chối tin nhắn."
+
+[err_send_unconfirmed]
+other = "máy chủ không xác nhận việc gửi tin nhắn."
+
+[cmd_send_done]
+other = "Đã gửi đến {{.Name}}"
+
+[usage_call_backend]
+other = "cách dùng: grokbot call --backend <phương-thức> [--body <JSON>] [--unsafe]"
+
+[usage_call]
+other = "cách dùng: grokbot call [--backend] <lệnh> [--body <JSON>] [--unsafe]"
+
+[err_call_unsafe_backend]
+other = "phương thức backend {{.Name}} làm thay đổi trạng thái máy chủ hoặc đọc thông tin xác thực nhạy cảm; thêm --unsafe để thực thi."
+
+[err_call_unsafe_gateway]
+other = "lệnh {{.Name}} làm thay đổi trạng thái host hoặc thông tin xác thực; thêm --unsafe để thực thi."
+
+[err_body_invalid_json]
+other = "--body không phải là JSON hợp lệ."
+
+[err_body_must_be_object]
+other = "--body cho các lệnh gọi --backend phải là một JSON object."
+
+[err_flag_empty]
+other = "{{.Flag}} không được để trống."
+
+[err_canceled]
+other = "thao tác đã bị hủy."
+
+[err_timeout_out_of_range]
+other = "--timeout nằm ngoài phạm vi cho phép."
+
+[err_unknown_command]
+other = "không rõ lệnh: {{.Command}}. Chạy grokbot help để xem cách dùng."
+
+[err_flag_invalid_bool]
+other = "giá trị không hợp lệ cho {{.Flag}}: {{.Value}} (cần: true, false)."
+
+[err_flag_unknown]
+other = "không rõ cờ: {{.Flag}}."
+
+[err_flag_missing_value]
+other = "cờ {{.Flag}} yêu cầu phải có giá trị."
+
+[err_flag_positive_int]
+other = "--{{.Flag}} phải là số nguyên dương."
+
+[err_flag_positive_float]
+other = "--{{.Flag}} phải là số dương."
+
+[err_home_dir_unknown]
+other = "không thể xác định thư mục gốc người dùng; hãy truyền --config để chỉ định đường dẫn tệp cấu hình."
+
+[err_config_read]
+other = "không thể đọc tệp cấu hình {{.Path}}: {{.Err}}"
+
+[err_config_parse]
+other = "phân tích tệp cấu hình {{.Path}} thất bại: {{.Err}}"
+
+[err_config_unknown_keys]
+other = "tệp cấu hình {{.Path}} chứa các khóa không xác định: {{.Keys}}"
+
+[err_config_lang]
+other = "lang: {{.Err}}"
+
+[err_config_log_level]
+other = "log_level: {{.Err}}"
+
+[err_proxy_flag_invalid]
+other = "giá trị --proxy không hợp lệ: {{.Err}}"
+
+[err_proxy_mode_invalid]
+other = "proxy.mode không hợp lệ: {{.Value}} (cần: auto, fixed, system, env, direct)"
+
+[err_proxy_url_invalid]
+other = "proxy.url không hợp lệ: {{.Err}}"
+
+[err_proxy_fixed_requires_url]
+other = "proxy.mode \"fixed\" yêu cầu phải có proxy.url (hoặc proxy.backend / proxy.gateway)."
+
+[err_proxy_target_invalid]
+other = "{{.Field}} không hợp lệ: {{.Err}}"
+
+[err_config_exists]
+other = "tệp cấu hình đã tồn tại: {{.Path}} (thêm --force để ghi đè)"
+
+[err_config_mkdir]
+other = "tạo thư mục cấu hình thất bại: {{.Err}}"
+
+[err_config_write]
+other = "ghi tệp cấu hình thất bại: {{.Err}}"
+
+[err_log_level_invalid]
+other = "mức log không hợp lệ {{.Value}} (cần: silent, warn, debug)"
+
+[err_env_debug_invalid]
+other = "giá trị GROKBOT_DEBUG không hợp lệ: {{.Value}} (cần: 0, 1, true, false, json)"
+
+[err_env_log_level]
+other = "GROKBOT_LOG_LEVEL không hợp lệ: {{.Err}}"
+
+[err_flag_log_level]
+other = "--log-level không hợp lệ: {{.Err}}"
+
+[err_env_log_format_invalid]
+other = "giá trị GROKBOT_LOG_FORMAT không hợp lệ: {{.Value}} (cần: text, json)"
+
+[err_proxy_empty]
+other = "URL proxy trống"
+
+[err_proxy_invalid_format]
+other = "định dạng URL proxy không hợp lệ"
+
+[err_proxy_unsupported_scheme]
+other = "giao thức proxy không được hỗ trợ {{.Scheme}} (hỗ trợ: http, https, socks5, socks5h)"
+
+[err_proxy_missing_host]
+other = "URL proxy thiếu tên host"
+
+[err_proxy_env_invalid]
+other = "URL proxy trong biến môi trường {{.Var}} không hợp lệ: {{.Err}}"
+
+[err_proxy_windows_invalid]
+other = "URL proxy hệ thống Windows không hợp lệ: {{.Err}}"
+
+[err_no_agents_available]
+other = "không có bot nào khả dụng; hãy tạo bằng grokbot create hoặc trong ứng dụng desktop Grok Bot."
+
+[err_multiple_agents_no_default]
+other = "có nhiều bot khả dụng và chưa có bot nào được chọn trong ứng dụng desktop; hãy chỉ định bằng --agent <tên-hoặc-id>."
+
+[err_ambiguous_agent_id]
+other = "nhiều bot khớp với {{.Query}}; hãy chỉ định mục tiêu bằng ID."
+
+[err_ambiguous_agent_exact_or_id]
+other = "nhiều bot khớp với {{.Query}}; hãy chỉ định tên đầy đủ hoặc ID."
+
+[err_agent_not_found]
+other = "không tìm thấy bot khớp với {{.Query}}. Chạy grokbot agents để liệt kê các bot khả dụng."
+
+[agent_state_running]
+other = "đang chạy"
+
+[agent_state_pending]
+other = "đang chờ"
+
+[agent_state_idle]
+other = "nhàn rỗi"
+
+[agent_badge_group]
+other = "[nhóm] "
+
+[agents_empty]
+other = "Không có phiên nào khả dụng."
+
+[agent_unnamed]
+other = "(chưa đặt tên)"
+
+[agent_list_row]
+other = "{{.Mark}} {{.Badge}}{{.Name}}\t{{.State}}\tchưa đọc {{.Unread}}\t{{.ID}}"
+
+[card_title_widget]
+other = "Chọn tùy chọn"
+
+[card_title_local_tool]
+other = "Quyền công cụ cục bộ"
+
+[card_title_auto_review]
+other = "Cần phê duyệt"
+
+[card_title_desktop]
+other = "Phê duyệt trên desktop"
+
+[card_heading_with_author]
+other = "{{.Index}}. {{.Title}} ({{.Author}})  {{.EntryID}}"
+
+[cards_none]
+other = "Không có yêu cầu nào đang chờ xử lý."
+
+[err_cards_none]
+other = "không có yêu cầu nào đang chờ xử lý."
+
+[err_card_not_found]
+other = "không tìm thấy mục {{.EntryID}}."
+
+[err_cards_multiple]
+other = "có nhiều yêu cầu đang chờ xử lý; chạy grokbot pending để xem danh sách và chỉ định --entry <id>."
+
+[speaker_bot_pair]
+other = "bot {{.From}} -> {{.To}}"
+
+[speaker_from_bot]
+other = "từ bot {{.From}}"
+
+[speaker_to_bot]
+other = "tới bot {{.To}}"
+
+[speaker_user]
+other = "Người dùng"
+
+[attachment_unnamed_file]
+other = "tệp chưa đặt tên"
+
+[attachment_line]
+other = "[tệp đính kèm] {{.Name}}{{.Dim}}"
+
+[attachment_line_path]
+other = "[tệp đính kèm] {{.Name}}{{.Dim}}  {{.Path}}"
+
+[attachment_alt_line]
+other = "Alt: {{.Alt}}"
+
+[attachment_unnamed_user]
+other = "tệp đính kèm chưa đặt tên"
+
+[speaker_notice]
+other = "Thông báo hệ thống"
+
+[visualization_title]
+other = "[biểu đồ] {{.Title}}"
+
+[visualization_empty]
+other = "[biểu đồ]"
+
+[widget_replied]
+other = "Đã trả lời: {{.Answer}}"
+
+[tail_empty]
+other = "(không có tin nhắn để hiển thị)"
+
+[turn_no_new_text]
+other = "(không có phản hồi văn bản mới trong lượt này)"
+
+[err_use_box_too_many_uploads]
+other = "quá nhiều lượt tải lên đồng thời; hãy thử lại sau"
+
+[err_use_box_team_unavailable]
+other = "môi trường nhóm hiện không khả dụng"
+
+[err_use_box_computer_unreachable]
+other = "không thể kết nối tới host"
+
+[err_use_box_server_write_failed]
+other = "máy chủ ghi tệp đính kèm thất bại"
+
+[err_attach_refusal_too_large]
+other = "kích thước tệp vượt quá giới hạn"
+
+[err_attach_refusal_agent_full]
+other = "bộ nhớ tệp đính kèm cho phiên này đã đầy"
+
+[err_attach_refusal_expired]
+other = "phiên tải lên đã hết hạn"
+
+[err_attach_refusal_incomplete]
+other = "các phần tải lên chưa đầy đủ"
+
+[err_attach_refusal_size_mismatch]
+other = "kích thước đã tải lên không khớp với kích thước khai báo"
+
+[err_attach_refusal_not_an_image]
+other = "tệp không phải là ảnh hợp lệ"
+
+[err_attach_refusal_target_changed]
+other = "phiên đích đã thay đổi"
+
+[err_attach_refusal_unsupported_type]
+other = "loại tệp không được hỗ trợ"
+
+[err_error_code]
+other = "mã lỗi {{.Code}}"
+
+[err_attach_missing_put_url]
+other = "thiếu URL tải lên object storage."
+
+[err_attach_chunks_no_path]
+other = "tải lên theo phần qua backend không trả về đường dẫn tệp đính kèm."
+
+[err_attach_presign_single]
+other = "lấy URL tải lên cho tệp đính kèm {{.File}} thất bại: {{.Err}}"
+
+[err_attach_put_failed]
+other = "tải tệp đính kèm {{.File}} lên object storage thất bại: {{.Err}}"
+
+[err_attach_presign_parts]
+other = "lấy danh sách URL tải lên nhiều phần cho tệp đính kèm {{.File}} thất bại: {{.Err}}"
+
+[err_attach_refused]
+other = "backend từ chối tải lên tệp đính kèm {{.File}}: {{.Reason}}"
+
+[err_attach_missing_part_url]
+other = "backend không trả về URL tải lên cho phần {{.Part}} của tệp đính kèm {{.File}}."
+
+[err_attach_put_part_failed]
+other = "tải phần {{.Part}} của tệp đính kèm {{.File}} lên object storage thất bại: {{.Err}}"
+
+[err_attach_stat]
+other = "không thể đọc thông tin tệp đính kèm {{.Path}}: {{.Err}}"
+
+[err_attach_is_dir]
+other = "đường dẫn tệp đính kèm không được là thư mục: {{.Path}}"
+
+[err_attach_too_large]
+other = "tệp đính kèm {{.Path}} vượt quá giới hạn kích thước 256 MiB."
+
+[err_attach_invalid_name]
+other = "tên tệp đính kèm không hợp lệ: {{.Path}}"
+
+[err_attach_read]
+other = "đọc tệp đính kèm {{.Path}} thất bại: {{.Err}}"
+
+[err_attach_begin]
+other = "bắt đầu tải lên tệp đính kèm {{.File}} thất bại: {{.Err}}"
+
+[err_request_refused]
+other = "yêu cầu bị từ chối"
+
+[err_attach_chunk_failed]
+other = "tải lên tệp đính kèm {{.File}} thất bại: {{.Err}}"
+
+[err_attach_unsupported_mode]
+other = "backend trả về chế độ tải lên tệp đính kèm không được hỗ trợ: {{.Mode}}"
+
+[err_attach_403_fallback]
+other = "tải tệp đính kèm {{.File}} lên object storage trả về HTTP 403, và cơ chế dự phòng tải lên theo phần qua backend cũng thất bại: {{.Err}}"
+
+[err_attach_complete]
+other = "hoàn tất tải lên tệp đính kèm {{.File}} thất bại: {{.Err}}"
+
+[err_attach_save_refused]
+other = "backend từ chối lưu tệp đính kèm {{.File}}: {{.Reason}}"
+
+[err_attach_missing_alias]
+other = "backend không trả về đường dẫn đã lưu cho tệp đính kèm {{.File}}."
+
+[err_response_too_large]
+one = "nội dung phản hồi vượt quá giới hạn kích thước ({{.Limit}} byte)."
+other = "nội dung phản hồi vượt quá giới hạn kích thước ({{.Limit}} byte)."
+
+[err_server_refused]
+other = "máy chủ từ chối yêu cầu"
+
+[err_colon_prefix]
+other = "{{.Prefix}}: "
+
+[err_request_failed_prefix]
+other = "yêu cầu {{.Target}} thất bại: "
+
+[err_prefix_read_response]
+other = "{{.Prefix}}: đọc phản hồi thất bại: "
+
+[err_read_response_prefix]
+other = "{{.Target}} đọc phản hồi thất bại: "
+
+[err_connect_host_prefix]
+other = "không thể kết nối tới host Grok Bot"
+
+[err_target_failed_detail]
+other = "{{.Target}} thất bại: {{.Detail}}"
+
+[err_request_failed_simple]
+other = "yêu cầu {{.Target}} thất bại"
+
+[err_host_connect_detail]
+other = "không thể kết nối tới host Grok Bot: {{.Detail}}"
+
+[err_missing_gateway_url]
+other = "backend không trả về URL gateway của Grok Bot."
+
+[box_invalid_host]
+other = "(host không hợp lệ)"
+
+[err_stream_frame_too_large]
+other = "frame stream từ backend vượt quá giới hạn kích thước."
+
+[err_stream_unsupported_flags]
+other = "stream từ backend chứa cờ frame không được hỗ trợ: 0x{{.Flags}}"
+
+[err_stream_decompress]
+other = "giải nén frame stream từ backend thất bại: {{.Err}}"
+
+[err_stream_decompress_read]
+other = "đọc frame stream từ backend sau giải nén thất bại: {{.Err}}"
+
+[err_stream_decompress_verify]
+other = "xác minh frame stream từ backend sau giải nén thất bại: {{.Err}}"
+
+[err_stream_json_parse]
+other = "phân tích JSON trong frame stream từ backend thất bại: {{.Err}}"
+
+[err_missing_backend_params]
+other = "thiếu tham số kết nối backend."
+
+[err_missing_watch_agent_ids]
+other = "thiếu ID phiên mục tiêu để theo dõi."
+
+[err_connect_prefix]
+other = "kết nối {{.Target}} thất bại: "
+
+[err_connect_detail]
+other = "kết nối {{.Target}} thất bại: {{.Detail}}"
+
+[err_stream_stalled]
+other = "luồng sự kiện từ backend bị treo; đang kết nối lại."
+
+[err_sse_connect_http]
+other = "kết nối /events thất bại (HTTP {{.Status}}): {{.Detail}}"
+
+[err_sse_event_too_large]
+one = "sự kiện SSE từ gateway vượt quá giới hạn kích thước ({{.Limit}} byte)."
+other = "sự kiện SSE từ gateway vượt quá giới hạn kích thước ({{.Limit}} byte)."
+
+[card_desktop_fallback_detail]
+other = "Yêu cầu này phải được xử lý trong ứng dụng desktop Grok Bot."
+
+[turn_failure_default]
+other = "Lượt thất bại."
+
+[err_base64_empty]
+other = "nội dung trống"
+
+[err_base64_decode]
+other = "giải mã Base64 thất bại"
+
+[err_no_gateway_or_backend]
+other = "không có kết nối gateway hoặc backend khả dụng."
+
+[err_delete_no_gateway]
+other = "xóa {{.Name}} thất bại: không thể kết nối sandbox gateway để xóa bản ghi cục bộ."
+
+[err_delete_gateway_refused]
+other = "xóa {{.Name}} thất bại: gateway từ chối yêu cầu xóa."
+
+[err_delete_failed_err]
+other = "xóa {{.Name}} thất bại: {{.Err}}"
+
+[err_delete_still_present]
+other = "xóa {{.Name}} thất bại: bot vẫn còn trong danh sách."
+
+[err_secrets_plaintext]
+other = "từ chối đọc định dạng thông tin xác thực không được mã hóa."
+
+[err_secrets_invalid_scope]
+other = "định dạng phạm vi thông tin xác thực không hợp lệ."
+
+[err_secrets_missing_decryptor]
+other = "thiếu bộ giải mã thông tin xác thực cục bộ."
+
+[err_secrets_unsupported_file_key]
+other = "thông tin xác thực gắn với khóa tệp không được hỗ trợ."
+
+[err_secrets_missing_encryptor]
+other = "thiếu bộ mã hóa thông tin xác thực cục bộ."
+
+[err_secrets_missing_field]
+other = "thiếu trường thông tin xác thực đã mã hóa"
+
+[err_secrets_unsupported_version]
+other = "phiên bản thông tin xác thực cục bộ Grok Bot không được hỗ trợ."
+
+[err_secrets_parse_accounts]
+other = "không thể phân tích dữ liệu tài khoản Grok Bot; hãy đăng nhập lại trong ứng dụng desktop."
+
+[err_secrets_not_found]
+other = "không tìm thấy dữ liệu đăng nhập Grok Bot; hãy đăng nhập trong ứng dụng desktop trước."
+
+[err_secrets_read]
+other = "không thể đọc dữ liệu đăng nhập Grok Bot: {{.Err}}"
+
+[err_secrets_invalid_format]
+other = "định dạng dữ liệu đăng nhập Grok Bot không hợp lệ."
+
+[err_secrets_no_active_account]
+other = "chưa có tài khoản Grok Bot nào đăng nhập; hãy đăng nhập trong ứng dụng desktop trước."
+
+[err_secrets_writeback_missing]
+other = "tệp thông tin xác thực cục bộ không còn tồn tại; bỏ qua việc ghi lại token đã làm mới."
+
+[err_secrets_writeback_read]
+other = "không thể đọc tệp thông tin xác thực cục bộ; bỏ qua việc ghi lại token đã làm mới: {{.Err}}"
+
+[err_secrets_writeback_format]
+other = "định dạng tệp thông tin xác thực cục bộ không hợp lệ; bỏ qua việc ghi lại token đã làm mới."
+
+[err_secrets_writeback_account_removed]
+other = "tài khoản hiện tại đã bị xóa khỏi thông tin xác thực cục bộ; bỏ qua việc ghi lại token đã làm mới."
+
+[err_secrets_writeback_multi_account]
+other = "thông tin xác thực cục bộ đã chuyển sang định dạng nhiều tài khoản; bỏ qua việc ghi lại token đã làm mới."
+
+[err_secrets_missing_path]
+other = "thiếu đường dẫn tệp thông tin xác thực cục bộ."
+
+[err_session_missing]
+other = "thiếu phiên đăng nhập."
+
+[err_session_expired]
+other = "phiên đã hết hạn; hãy mở ứng dụng desktop Grok Bot và đăng nhập lại."
+
+[err_session_dpop]
+other = "refresh token được bảo vệ bởi DPoP của ứng dụng desktop và đã hết hạn; hãy mở ứng dụng desktop Grok Bot để làm mới phiên."
+
+[err_session_no_refresh_token]
+other = "phiên không có refresh token; hãy mở ứng dụng desktop Grok Bot và đăng nhập lại."
+
+[err_refresh_request_prefix]
+other = "yêu cầu làm mới token thất bại: "
+
+[err_refresh_read_prefix]
+other = "đọc phản hồi làm mới token thất bại: "
+
+[err_refresh_http_failed]
+other = "phiên đã hết hạn và làm mới token thất bại (HTTP {{.Status}}); hãy mở ứng dụng desktop Grok Bot và đăng nhập lại."
+
+[err_refresh_invalid_response]
+other = "làm mới token trả về phản hồi không thể phân tích; hãy mở ứng dụng desktop Grok Bot và đăng nhập lại."
+
+[err_refresh_revoked]
+other = "phiên đã bị máy chủ thu hồi; hãy mở ứng dụng desktop Grok Bot và đăng nhập lại."
+
+[err_refresh_missing_access]
+other = "phản hồi làm mới token không chứa access token mới; hãy mở ứng dụng desktop Grok Bot và đăng nhập lại."
+
+[platform_macos_keychain]
+other = "macOS Keychain"
+
+[err_platform_unsupported_appdata]
+other = "nền tảng này không hỗ trợ tự động tìm thư mục dữ liệu Grok Bot; hãy đặt app_data_dir trong cấu hình."
+
+[err_platform_unsupported_secrets]
+other = "nền tảng này không hỗ trợ đọc thông tin xác thực cục bộ được mã hóa của Grok Bot."
+
+[err_platform_dpapi_empty_key]
+other = "khóa mã hóa cục bộ của Grok Bot bị trống."
+
+[err_platform_dpapi_unprotect]
+other = "người dùng Windows hiện tại không thể giải mã khóa cục bộ Grok Bot qua DPAPI; hãy chạy bằng đúng tài khoản Windows đã dùng để đăng nhập Grok Bot."
+
+[err_platform_key_length]
+other = "độ dài khóa cục bộ Grok Bot không hợp lệ."
+
+[err_platform_windows_appdata]
+other = "không thể xác định thư mục dữ liệu Grok Bot: chưa đặt cả APPDATA lẫn thư mục gốc người dùng."
+
+[err_platform_darwin_appdata]
+other = "không thể xác định thư mục dữ liệu Grok Bot: không rõ thư mục gốc người dùng."
+
+[err_platform_linux_appdata]
+other = "không thể xác định thư mục dữ liệu Grok Bot: chưa đặt cả XDG_CONFIG_HOME lẫn thư mục gốc người dùng."
+
+[err_platform_missing_dpapi]
+other = "thiếu hàm giải mã DPAPI của Windows."
+
+[err_platform_read_local_state]
+other = "không thể đọc Local State của Grok Bot: {{.Err}}"
+
+[err_platform_missing_encrypted_key]
+other = "thiếu khóa mã hóa trong Local State của Grok Bot."
+
+[err_platform_bad_key_base64]
+other = "định dạng Base64 không hợp lệ trong khóa mã hóa của Grok Bot."
+
+[err_platform_unsupported_key_format]
+other = "định dạng mã hóa khóa Grok Bot không được hỗ trợ (cần DPAPI)."
+
+[err_platform_cred_base64]
+other = "giải mã Base64 thông tin xác thực thất bại."
+
+[err_platform_cred_v10]
+other = "thông tin xác thực không khớp định dạng mã hóa v10 dự kiến."
+
+[err_platform_cred_gcm]
+other = "giải mã thông tin xác thực bằng AES-256-GCM thất bại."
+
+[err_platform_missing_keyring_reader]
+other = "thiếu trình đọc keyring hệ thống."
+
+[err_platform_keyring_empty]
+other = "keyring hệ thống trả về mật khẩu trống."
+
+[err_platform_cred_format]
+other = "thông tin xác thực không khớp định dạng mã hóa dự kiến."
+
+[err_platform_cred_length]
+other = "độ dài bản mã thông tin xác thực không hợp lệ."
+
+[err_platform_cred_cbc_utf8]
+other = "dữ liệu thông tin xác thực giải mã bằng AES-128-CBC không hợp lệ."
+
+[err_platform_cred_cbc]
+other = "giải mã thông tin xác thực bằng AES-128-CBC thất bại."
+
+[err_platform_keyring_timeout]
+other = "hết thời gian đọc mật khẩu mã hóa Grok Bot từ {{.Source}}."
+
+[err_platform_keyring_missing_tool]
+other = "không tìm thấy {{.Tool}}; không thể đọc mật khẩu mã hóa Grok Bot từ {{.Source}}."
+
+[err_platform_keyring_read]
+other = "đọc mật khẩu mã hóa Grok Bot từ {{.Source}} thất bại; hãy đảm bảo bạn đã đăng nhập Grok Bot và keyring đã được mở khóa."
+
+[err_platform_keyring_not_found]
+other = "không tìm thấy mật khẩu mã hóa Grok Bot trong {{.Source}}."
+
+[asar_meeting_join_consent_notice]
+other = "Luôn hỏi những người tham gia trước khi bạn thêm Bot vào cuộc họp. Người tham gia có thể thấy Bot đang chép lời."
+
+[asar_card_title_meeting]
+other = "Hãy hỏi những người tham gia trước"
+
+[asar_approval_sensitive_action]
+other = "Hành động nhạy cảm"
+
+[asar_mcp_desc_with_server]
+other = "{{.Description}} qua {{.ServerDisplayName}}"
+
+[asar_mcp_server_tool_dest]
+other = "Dùng công cụ {{.ToolName}} của {{.ServerDisplayName}} cho {{.DestinationHint}}"
+
+[asar_mcp_server_tool]
+other = "Dùng công cụ {{.ToolName}} của {{.ServerDisplayName}}"
+
+[asar_mcp_tool_dest]
+other = "Dùng công cụ {{.ToolName}} của dịch vụ đã kết nối cho {{.DestinationHint}}"
+
+[asar_mcp_tool]
+other = "Dùng công cụ {{.ToolName}} của dịch vụ đã kết nối"
+
+[asar_mcp_server]
+other = "Dùng {{.ServerDisplayName}}"
+
+[asar_mcp_default]
+other = "Dùng một dịch vụ đã kết nối"
+
+[asar_shell_host_desc_wd]
+other = "{{.Description}} trên máy tính của bạn từ {{.WorkingDirectory}}"
+
+[asar_shell_host_desc]
+other = "{{.Description}} trên máy tính của bạn"
+
+[asar_shell_host_wd]
+other = "Chạy lệnh trên máy tính của bạn từ {{.WorkingDirectory}}"
+
+[asar_shell_host]
+other = "Chạy lệnh trên máy tính của bạn"
+
+[asar_shell_box_desc_wd]
+other = "{{.Description}} trên máy tính của Grok Bot từ {{.WorkingDirectory}}"
+
+[asar_shell_box_desc]
+other = "{{.Description}} trên máy tính của Grok Bot"
+
+[asar_shell_box_wd]
+other = "Chạy lệnh trên máy tính của Grok Bot từ {{.WorkingDirectory}}"
+
+[asar_shell_box]
+other = "Chạy lệnh trên máy tính của Grok Bot"
+
+[asar_phone_call]
+other = "Thực hiện cuộc gọi điện thoại đến {{.Destination}}"
+
+[asar_phone_call_context]
+other = "Chia sẻ ngữ cảnh với cuộc gọi của bạn"
+
+[asar_meeting_schedule]
+other = "Lên lịch {{.Meeting}}"
+
+[asar_meeting_join]
+other = "Tham gia {{.Meeting}}"
+
+[asar_meeting_instruction]
+other = "Lưu hướng dẫn cho cuộc họp {{.Meeting}}: \"{{.Instruction}}\""
+
+[asar_approval_needed]
+other = "Cần phê duyệt: {{.Resolved}}"
+
+[asar_approval_claim_email]
+other = "Cần phê duyệt để nhận {{.Address}}"
+
+[asar_card_cookie_origin]
+other = "Bot muốn dùng các phiên đăng nhập hiện có của bạn"
+
+[asar_card_connector_grant]
+other = "Cho phép {{.Connector}} cho lượt này"
+
+[asar_card_virtual_card]
+other = "Phê duyệt thẻ cho {{.MerchantName}}"
+
+[asar_card_publish_proposal]
+other = "Xuất bản {{.Slug}}?"
+
+[asar_card_x_money]
+other = "Phê duyệt trong ứng dụng X"
+
+[asar_card_wallet_shop]
+other = "Phê duyệt trong Shop"
+
+[asar_card_credential_request_default]
+other = "Yêu cầu truy cập 1Password"

@@ -1,0 +1,976 @@
+[list_separator]
+other = ", "
+
+[help_usage]
+other = '''grokbot — πρόγραμμα-πελάτης CLI που αξιοποιεί την τοπική συνεδρία της εφαρμογής υπολογιστή Grok Bot
+
+Χρήση
+  grokbot whoami
+  grokbot config [init [--force] | path]
+  grokbot box
+  grokbot agents
+  grokbot create <όνομα> [περιγραφή]
+  grokbot delete --agent <όνομα-ή-id>
+  grokbot send [--agent <όνομα-ή-id>] [--from <bot-αποστολέας> [--to <bot-παραλήπτης>]] [--attach <διαδρομή-αρχείου>]... [--reply-to <id-καταχώρισης> [--quote <παράθεση>]] [--wait] [--timeout <δευτερόλεπτα>] [<μήνυμα>]
+  grokbot agent-send --from <bot-αποστολέας> --to <bot-παραλήπτης> [--reply-to <id-καταχώρισης>] [--wait] [--timeout <δευτερόλεπτα>] <μήνυμα>
+  grokbot wait [--agent <όνομα-ή-id>] [--nonce <nonce>] [--timeout <δευτερόλεπτα>]
+  grokbot tail [--agent <όνομα-ή-id>] [--limit <πλήθος>]
+  grokbot stop [--agent <όνομα-ή-id>]
+  grokbot pending [--agent <όνομα-ή-id>]
+  grokbot reply [--agent <όνομα-ή-id>] [--entry <id-καταχώρισης>] [--wait] [--timeout <δευτερόλεπτα>] <επιλογή-ή-κείμενο>
+  grokbot allow [--agent <όνομα-ή-id>] [--entry <id-καταχώρισης>] [--always] [--wait] [--timeout <δευτερόλεπτα>]
+  grokbot deny [--agent <όνομα-ή-id>] [--entry <id-καταχώρισης>] [--wait] [--timeout <δευτερόλεπτα>]
+  grokbot health
+  grokbot call [--backend] <εντολή> [--body <JSON>] [--unsafe]
+
+Καθολικές επιλογές
+  --config <διαδρομή>    Διαδρομή αρχείου ρυθμίσεων TOML (προεπιλογή ~/.grokbot/config.toml ή GROKBOT_CONFIG)
+  --proxy <proxy>        Παράκαμψη proxy για αυτή την εντολή (http://127.0.0.1:10808, socks5://127.0.0.1:10808, direct, system, env, auto)
+  --lang <γλώσσα>        Ορισμός γλώσσας εμφάνισης (π.χ. en, zh-CN, ja, auto; επίσης GROKBOT_LANG ή config.toml)
+  --debug                Εγγραφή αρχείων καταγραφής αποσφαλμάτωσης στο stderr (επίσης GROKBOT_DEBUG; εξάγει JSONL με --json ή GROKBOT_LOG_FORMAT=json)
+  --log-level <επίπεδο>  Ορισμός επιπέδου καταγραφής (silent, warn, debug; επίσης GROKBOT_LOG_LEVEL ή config.toml)
+  --json                 Έξοδος σε μορφή JSON
+
+Σημειώσεις
+  Τα διαπιστευτήρια αναγιγνώσκονται από τη συνδεδεμένη τοπική εφαρμογή Grok Bot· τα token πρόσβασης δεν εκτυπώνονται ποτέ.
+  Οι εντολές agents και create δέχονται τα ψευδώνυμα list και new.
+  Η συνεδρία με σήμανση * είναι το bot που επιλέχθηκε τελευταία στην εφαρμογή υπολογιστή· καθορίστε άλλο bot με --agent (ή -a).
+  Το --wait αναμένει την ολοκλήρωση της τρέχουσας σειράς (προεπιλογή --timeout 180s)· εάν εμφανιστούν εκκρεμείς επιλογές ή κάρτες έγκρισης, επιστρέφει νωρίτερα και τις παραθέτει.
+  Το allow εγκρίνει από προεπιλογή μόνο αυτή την ενέργεια· περάστε --always για μόνιμη αποδοχή παρόμοιων ενεργειών· το deny απορρίπτει αυτή την ενέργεια.
+'''
+
+[template_config]
+other = '''# Αρχείο ρυθμίσεων Grok Bot CLI
+# Προεπιλεγμένη διαδρομή: ~/.grokbot/config.toml
+# Μπορεί επίσης να οριστεί μέσω --config <διαδρομή> ή της μεταβλητής περιβάλλοντος GROKBOT_CONFIG
+
+# Κατάλογος δεδομένων εφαρμογής υπολογιστή Grok Bot (αφήστε κενό για την προεπιλογή του ΛΣ: Windows %APPDATA%\Grok Bot, macOS ~/Library/Application Support/Grok Bot, Linux $XDG_CONFIG_HOME/Grok Bot ή ~/.config/Grok Bot)
+app_data_dir = ""
+
+# URL τελικού σημείου Connect RPC του backend
+backend_url = "https://api2.cursor.sh"
+
+# Γλώσσα εμφάνισης: αφήστε κενό ή ορίστε "auto" για χρήση της γλώσσας του ΛΣ (επιστρέφει σε "en" εάν δεν υποστηρίζεται)
+# Μπορεί επίσης να παρακαμφθεί μέσω --lang <γλώσσα> ή της μεταβλητής περιβάλλοντος GROKBOT_LANG
+lang = ""
+
+# Επίπεδο καταγραφής: κενό σημαίνει προεπιλογή "warn" σε release builds και "debug" σε debug builds
+# Τιμές: "silent" (χωρίς καταγραφή), "warn" (εναλλακτικές διαδρομές, ελλιπές περιεχόμενο, σφάλματα επανεγγραφής και λήξεις/σφάλματα αναμονής), "debug" (λεπτομέρειες αιτημάτων και ροών)
+# Μπορεί επίσης να παρακαμφθεί μέσω --debug, --log-level <επίπεδο> ή GROKBOT_DEBUG / GROKBOT_LOG_LEVEL (ορίστε μορφή μέσω GROKBOT_LOG_FORMAT=text|json)
+log_level = ""
+
+[proxy]
+# Λειτουργία proxy:
+#   "auto"   - Χρήση του url παρακάτω εάν έχει οριστεί· αλλιώς έλεγχος HTTPS_PROXY / ALL_PROXY / HTTP_PROXY, proxy συστήματος Windows και κοινών τοπικών θυρών proxy (προεπιλογή)
+#   "fixed"  - Πάντα χρήση του url παρακάτω (ή ξεχωριστών παρακάμψεων backend / gateway)
+#   "system" - Ανάγνωση μόνο του proxy συστήματος Windows (HKCU Internet Settings)
+#   "env"    - Χρήση μόνο των μεταβλητών περιβάλλοντος HTTPS_PROXY / ALL_PROXY / HTTP_PROXY / NO_PROXY
+#   "direct" - Άμεση σύνδεση χωρίς proxy
+mode = "auto"
+
+# Γενικό URL proxy· υποστηρίζει http://, https://, socks5://, socks5h://
+# Παράδειγμα: "http://127.0.0.1:10808" ή "socks5://127.0.0.1:10808"
+url = ""
+
+# Προαιρετικό: ορισμός ξεχωριστών proxy για backend και πύλη (υπερισχύει των mode και url)
+# Δέχεται URL proxy ή "direct" / "system" / "env"· αφήστε κενό για χρήση των γενικών ρυθμίσεων παραπάνω
+# το backend στοχεύει το api2.cursor.sh· το gateway στοχεύει την πύλη sandbox που επιστρέφει το EnsureSandBox
+backend = ""
+gateway = ""
+
+# Λίστα παράκαμψης διαχωρισμένη με κόμμα ή ελληνικό/αγγλικό ερωτηματικό (τομείς, .κατάληξη, IP, CIDR, 127.*, <local>)
+no_proxy = "localhost,127.0.0.1,::1"
+'''
+
+[err_invalid_locale]
+other = "μη υποστηριζόμενη γλώσσα {{.Value}} (αναμενόταν \"auto\" ή μία από τις: {{.Supported}})"
+
+[err_invalid_locale_source]
+other = "μη έγκυρη γλώσσα για {{.Target}}: {{.Value}} (αναμενόταν \"auto\" ή μία από τις: {{.Supported}})"
+
+[err_wait_session_uninitialized]
+other = "η συνεδρία αναμονής δεν έχει αρχικοποιηθεί."
+
+[turn_timeout_notice]
+other = "Έληξε το χρονικό όριο αναμονής (η απομακρυσμένη εργασία εκτελείται ακόμα και δεν διακόπηκε)· έξοδος που ελήφθη έως τώρα:"
+
+[turn_timeout_hint_nonce]
+other = "Εκτελέστε αργότερα grokbot wait --nonce {{.Nonce}} για να συνεχίσετε τη λήψη αποτελεσμάτων."
+
+[turn_timeout_hint_no_nonce]
+other = "Εκτελέστε αργότερα grokbot wait, grokbot pending ή grokbot tail για να ελέγξετε την πιο πρόσφατη κατάσταση και τα αποτελέσματα."
+
+[turn_needs_you_notice]
+other = "Η τρέχουσα σειρά τέθηκε σε παύση με εκκρεμή αιτήματα χρήστη:"
+
+[turn_failure_notice]
+other = "Η τρέχουσα σειρά απέτυχε: {{.Summary}}"
+
+[cmd_config_init_done]
+other = "Εγγράφηκε το προεπιλεγμένο αρχείο ρυθμίσεων: {{.Path}}"
+
+[config_state_uncreated]
+other = "δεν έχει δημιουργηθεί (χρήση προεπιλογών· εκτελέστε grokbot config init για δημιουργία)"
+
+[config_state_loaded]
+other = "φορτώθηκε"
+
+[config_line_config]
+other = "Ρυθμίσεις         {{.Path}} ({{.State}})"
+
+[config_line_data]
+other = "Δεδομένα          {{.AppDataDir}}"
+
+[config_line_backend]
+other = "Backend           {{.BackendURL}}"
+
+[config_line_language]
+other = "Γλώσσα            {{.Locale}}  [{{.Source}}]"
+
+[config_line_log]
+other = "Καταγραφή         {{.Level}}  [{{.Source}}]"
+
+[config_line_proxy_mode]
+other = "Λειτουργία proxy  {{.Mode}}"
+
+[config_line_proxy_backend]
+other = "Proxy backend     {{.Proxy}}  [{{.Source}}]"
+
+[config_line_proxy_gateway]
+other = "Proxy πύλης       {{.Proxy}}  [{{.Source}}]"
+
+[unknown]
+other = "άγνωστο"
+
+[whoami_no_email]
+other = "(χωρίς email)"
+
+[whoami_line_account]
+other = "Λογαριασμός  {{.Email}}"
+
+[whoami_line_team]
+other = "Ομάδα        {{.TeamID}}"
+
+[whoami_line_expires]
+other = "Λήξη         {{.Expires}}"
+
+[usage_create]
+other = "χρήση: grokbot create <όνομα> [περιγραφή]"
+
+[cmd_create_done]
+other = "Δημιουργήθηκε {{.Name}}  {{.ID}}"
+
+[box_token_missing]
+other = "λείπει"
+
+[box_token_ready]
+other = "παρόν"
+
+[box_line_host]
+other = "Host       {{.Host}}"
+
+[box_line_state]
+other = "Κατάσταση  {{.State}}"
+
+[box_line_cluster]
+other = "Cluster    {{.Cluster}}"
+
+[box_line_token]
+other = "Token      {{.Token}}"
+
+[health_ok]
+other = "Η πύλη λειτουργεί κανονικά"
+
+[health_unhealthy]
+other = "Η πύλη δεν λειτουργεί κανονικά"
+
+[err_agent_send_missing_from]
+other = "πρέπει να καθορίσετε το bot αποστολέα με --from <bot-αποστολέας>."
+
+[err_agent_send_missing_to]
+other = "πρέπει να καθορίσετε το bot παραλήπτη με --to ή --agent."
+
+[err_agent_send_no_attach]
+other = "τα συνημμένα δεν υποστηρίζονται για μηνύματα μεταξύ bot· αφαιρέστε το --attach."
+
+[err_agent_send_no_quote]
+other = "το --quote δεν υποστηρίζεται για μηνύματα μεταξύ bot."
+
+[err_missing_message_text]
+other = "παρακαλούμε δώστε ένα μήνυμα για αποστολή."
+
+[err_agent_send_refused]
+other = "το backend απέρριψε την παράδοση του μηνύματος bot: {{.Code}}"
+
+[cmd_agent_send_done]
+other = "Εστάλη από {{.From}} προς {{.To}} ({{.Code}})"
+
+[err_delete_missing_target]
+other = "η διαγραφή απαιτεί στόχο: grokbot delete --agent <όνομα-ή-id>"
+
+[cmd_delete_done]
+other = "Διαγράφηκε {{.Name}}"
+
+[cmd_stop_done]
+other = "Διακόπηκε {{.Name}}"
+
+[cmd_stop_not_running]
+other = "Το {{.Name}} δεν εκτελείται"
+
+[err_widget_invalid_option]
+other = "μη έγκυρη επιλογή· διαθέσιμες τιμές: {{.Options}}"
+
+[usage_reply]
+other = "χρήση: grokbot reply <επιλογή-ή-κείμενο>"
+
+[err_reply_submit_failed]
+other = "η υποβολή απέτυχε: {{.Reason}}"
+
+[err_reply_not_accepted]
+other = "η υποβολή απέτυχε: ο διακομιστής δεν αποδέχτηκε την απάντηση."
+
+[cmd_reply_done]
+other = "Απαντήθηκε: {{.Value}}"
+
+[err_card_desktop_only]
+other = "αυτό το αίτημα έγκρισης πρέπει να διεκπεραιωθεί στην εφαρμογή υπολογιστή Grok Bot."
+
+[err_card_missing_request_id]
+other = "από αυτό το αίτημα λείπει το requestId και δεν μπορεί να υποβληθεί."
+
+[err_approval_refused]
+other = "το αίτημα έγκρισης απορρίφθηκε από τον διακομιστή: {{.Reason}}"
+
+[err_approval_not_accepted]
+other = "το αίτημα έγκρισης δεν έγινε δεκτό από τον διακομιστή."
+
+[cmd_allow_done]
+other = "Επιτράπηκε {{.EntryID}} ({{.Resolution}})"
+
+[cmd_deny_done]
+other = "Απορρίφθηκε {{.EntryID}} ({{.Resolution}})"
+
+[err_attach_empty_path]
+other = "καθορίστε μια έγκυρη διαδρομή αρχείου για το --attach."
+
+[err_send_empty]
+other = "δώστε κείμενο μηνύματος ή καθορίστε συνημμένο με --attach."
+
+[err_quote_requires_reply_to]
+other = "το --quote πρέπει να χρησιμοποιείται με το --reply-to."
+
+[err_send_failed_reason]
+other = "αποτυχία αποστολής μηνύματος: {{.Reason}}"
+
+[err_send_failed]
+other = "αποτυχία αποστολής μηνύματος."
+
+[err_send_unknown_delivery]
+other = "το backend επέστρεψε άγνωστη κατάσταση παράδοσης: {{.Delivery}}"
+
+[err_send_rejected_code]
+other = "το μήνυμα απορρίφθηκε από τον διακομιστή: {{.Code}}"
+
+[err_send_rejected]
+other = "το μήνυμα απορρίφθηκε από τον διακομιστή."
+
+[err_send_unconfirmed]
+other = "ο διακομιστής δεν επιβεβαίωσε την παράδοση του μηνύματος."
+
+[cmd_send_done]
+other = "Εστάλη στο {{.Name}}"
+
+[usage_call_backend]
+other = "χρήση: grokbot call --backend <μέθοδος> [--body <JSON>] [--unsafe]"
+
+[usage_call]
+other = "χρήση: grokbot call [--backend] <εντολή> [--body <JSON>] [--unsafe]"
+
+[err_call_unsafe_backend]
+other = "η μέθοδος backend {{.Name}} τροποποιεί την κατάσταση του διακομιστή ή αναγιγνώσκει ευαίσθητα διαπιστευτήρια· περάστε --unsafe για εκτέλεση."
+
+[err_call_unsafe_gateway]
+other = "η εντολή {{.Name}} τροποποιεί την κατάσταση του κεντρικού υπολογιστή ή διαπιστευτήρια· περάστε --unsafe για εκτέλεση."
+
+[err_body_invalid_json]
+other = "το --body δεν είναι έγκυρο JSON."
+
+[err_body_must_be_object]
+other = "το --body για κλήσεις --backend πρέπει να είναι αντικείμενο JSON."
+
+[err_flag_empty]
+other = "το {{.Flag}} δεν μπορεί να είναι κενό."
+
+[err_canceled]
+other = "η λειτουργία ακυρώθηκε."
+
+[err_timeout_out_of_range]
+other = "το --timeout είναι εκτός επιτρεπτού εύρους."
+
+[err_unknown_command]
+other = "άγνωστη εντολή: {{.Command}}. Εκτελέστε grokbot help για οδηγίες χρήσης."
+
+[err_flag_invalid_bool]
+other = "μη έγκυρη τιμή για {{.Flag}}: {{.Value}} (αναμενόταν: true, false)."
+
+[err_flag_unknown]
+other = "άγνωστη επιλογή: {{.Flag}}."
+
+[err_flag_missing_value]
+other = "η επιλογή {{.Flag}} απαιτεί τιμή."
+
+[err_flag_positive_int]
+other = "το --{{.Flag}} πρέπει να είναι θετικός ακέραιος."
+
+[err_flag_positive_float]
+other = "το --{{.Flag}} πρέπει να είναι θετικός αριθμός."
+
+[err_home_dir_unknown]
+other = "αδύνατος ο προσδιορισμός του αρχικού καταλόγου χρήστη· περάστε --config για να ορίσετε διαδρομή αρχείου ρυθμίσεων."
+
+[err_config_read]
+other = "αδύνατη η ανάγνωση του αρχείου ρυθμίσεων {{.Path}}: {{.Err}}"
+
+[err_config_parse]
+other = "αποτυχία ανάλυσης του αρχείου ρυθμίσεων {{.Path}}: {{.Err}}"
+
+[err_config_unknown_keys]
+other = "το αρχείο ρυθμίσεων {{.Path}} περιέχει άγνωστα κλειδιά: {{.Keys}}"
+
+[err_config_lang]
+other = "lang: {{.Err}}"
+
+[err_config_log_level]
+other = "log_level: {{.Err}}"
+
+[err_proxy_flag_invalid]
+other = "μη έγκυρη τιμή --proxy: {{.Err}}"
+
+[err_proxy_mode_invalid]
+other = "μη έγκυρο proxy.mode: {{.Value}} (αναμενόταν: auto, fixed, system, env, direct)"
+
+[err_proxy_url_invalid]
+other = "μη έγκυρο proxy.url: {{.Err}}"
+
+[err_proxy_fixed_requires_url]
+other = "το proxy.mode \"fixed\" απαιτεί το proxy.url (ή proxy.backend / proxy.gateway)."
+
+[err_proxy_target_invalid]
+other = "μη έγκυρο {{.Field}}: {{.Err}}"
+
+[err_config_exists]
+other = "το αρχείο ρυθμίσεων υπάρχει ήδη: {{.Path}} (περάστε --force για αντικατάσταση)"
+
+[err_config_mkdir]
+other = "αποτυχία δημιουργίας καταλόγου ρυθμίσεων: {{.Err}}"
+
+[err_config_write]
+other = "αποτυχία εγγραφής αρχείου ρυθμίσεων: {{.Err}}"
+
+[err_log_level_invalid]
+other = "μη έγκυρο επίπεδο καταγραφής {{.Value}} (αναμενόταν: silent, warn, debug)"
+
+[err_env_debug_invalid]
+other = "μη έγκυρη τιμή GROKBOT_DEBUG: {{.Value}} (αναμενόταν: 0, 1, true, false, json)"
+
+[err_env_log_level]
+other = "μη έγκυρο GROKBOT_LOG_LEVEL: {{.Err}}"
+
+[err_flag_log_level]
+other = "μη έγκυρο --log-level: {{.Err}}"
+
+[err_env_log_format_invalid]
+other = "μη έγκυρη τιμή GROKBOT_LOG_FORMAT: {{.Value}} (αναμενόταν: text, json)"
+
+[err_proxy_empty]
+other = "το URL του proxy είναι κενό"
+
+[err_proxy_invalid_format]
+other = "μη έγκυρη μορφή URL proxy"
+
+[err_proxy_unsupported_scheme]
+other = "μη υποστηριζόμενο σχήμα proxy {{.Scheme}} (υποστηρίζονται: http, https, socks5, socks5h)"
+
+[err_proxy_missing_host]
+other = "λείπει το όνομα κεντρικού υπολογιστή από το URL του proxy"
+
+[err_proxy_env_invalid]
+other = "μη έγκυρο URL proxy στη μεταβλητή περιβάλλοντος {{.Var}}: {{.Err}}"
+
+[err_proxy_windows_invalid]
+other = "μη έγκυρο URL proxy συστήματος Windows: {{.Err}}"
+
+[err_no_agents_available]
+other = "δεν υπάρχουν διαθέσιμα bot· δημιουργήστε ένα με grokbot create ή στην εφαρμογή υπολογιστή Grok Bot."
+
+[err_multiple_agents_no_default]
+other = "υπάρχουν πολλά διαθέσιμα bot και κανένα δεν είναι επιλεγμένο στην εφαρμογή υπολογιστή· καθορίστε ένα με --agent <όνομα-ή-id>."
+
+[err_ambiguous_agent_id]
+other = "πολλά bot ταιριάζουν με {{.Query}}· καθορίστε τον στόχο βάσει ID."
+
+[err_ambiguous_agent_exact_or_id]
+other = "πολλά bot ταιριάζουν με {{.Query}}· καθορίστε το πλήρες όνομα ή το ID."
+
+[err_agent_not_found]
+other = "δεν βρέθηκε bot που να ταιριάζει με {{.Query}}. Εκτελέστε grokbot agents για τη λίστα διαθέσιμων bot."
+
+[agent_state_running]
+other = "εκτελείται"
+
+[agent_state_pending]
+other = "εκκρεμεί"
+
+[agent_state_idle]
+other = "αδρανές"
+
+[agent_badge_group]
+other = "[ομάδα] "
+
+[agents_empty]
+other = "Δεν υπάρχουν διαθέσιμες συνεδρίες."
+
+[agent_unnamed]
+other = "(χωρίς όνομα)"
+
+[agent_list_row]
+other = "{{.Mark}} {{.Badge}}{{.Name}}\t{{.State}}\tμη αναγνωσμένα {{.Unread}}\t{{.ID}}"
+
+[card_title_widget]
+other = "Επιλέξτε"
+
+[card_title_local_tool]
+other = "Άδεια τοπικού εργαλείου"
+
+[card_title_auto_review]
+other = "Απαιτείται έγκριση"
+
+[card_title_desktop]
+other = "Έγκριση στην εφαρμογή υπολογιστή"
+
+[card_heading_with_author]
+other = "{{.Index}}. {{.Title}} ({{.Author}})  {{.EntryID}}"
+
+[cards_none]
+other = "Δεν υπάρχουν εκκρεμή αιτήματα."
+
+[err_cards_none]
+other = "δεν υπάρχουν εκκρεμή αιτήματα."
+
+[err_card_not_found]
+other = "η καταχώριση {{.EntryID}} δεν βρέθηκε."
+
+[err_cards_multiple]
+other = "υπάρχουν πολλά εκκρεμή αιτήματα· εκτελέστε grokbot pending για να τα δείτε και καθορίστε --entry <id>."
+
+[speaker_bot_pair]
+other = "bot {{.From}} -> {{.To}}"
+
+[speaker_from_bot]
+other = "από bot {{.From}}"
+
+[speaker_to_bot]
+other = "προς bot {{.To}}"
+
+[speaker_user]
+other = "Χρήστης"
+
+[attachment_unnamed_file]
+other = "αρχείο χωρίς όνομα"
+
+[attachment_line]
+other = "[συνημμένο] {{.Name}}{{.Dim}}"
+
+[attachment_line_path]
+other = "[συνημμένο] {{.Name}}{{.Dim}}  {{.Path}}"
+
+[attachment_alt_line]
+other = "Περιγραφή: {{.Alt}}"
+
+[attachment_unnamed_user]
+other = "συνημμένο χωρίς όνομα"
+
+[speaker_notice]
+other = "Ειδοποίηση συστήματος"
+
+[visualization_title]
+other = "[γράφημα] {{.Title}}"
+
+[visualization_empty]
+other = "[γράφημα]"
+
+[widget_replied]
+other = "Απαντήθηκε: {{.Answer}}"
+
+[tail_empty]
+other = "(δεν υπάρχουν μηνύματα προς εμφάνιση)"
+
+[turn_no_new_text]
+other = "(δεν υπάρχουν νέες απαντήσεις κειμένου σε αυτή τη σειρά)"
+
+[err_use_box_too_many_uploads]
+other = "πάρα πολλές ταυτόχρονες μεταφορτώσεις· δοκιμάστε ξανά αργότερα"
+
+[err_use_box_team_unavailable]
+other = "το περιβάλλον ομάδας δεν είναι διαθέσιμο"
+
+[err_use_box_computer_unreachable]
+other = "ο κεντρικός υπολογιστής δεν είναι προσβάσιμος"
+
+[err_use_box_server_write_failed]
+other = "ο διακομιστής απέτυχε να εγγράψει το συνημμένο"
+
+[err_attach_refusal_too_large]
+other = "το μέγεθος του αρχείου υπερβαίνει το όριο"
+
+[err_attach_refusal_agent_full]
+other = "ο χώρος αποθήκευσης συνημμένων για αυτή τη συνεδρία είναι πλήρης"
+
+[err_attach_refusal_expired]
+other = "η συνεδρία μεταφόρτωσης έληξε"
+
+[err_attach_refusal_incomplete]
+other = "τα τμήματα μεταφόρτωσης είναι ελλιπή"
+
+[err_attach_refusal_size_mismatch]
+other = "το μεταφορτωμένο μέγεθος δεν συμφωνεί με το δηλωμένο μέγεθος"
+
+[err_attach_refusal_not_an_image]
+other = "το αρχείο δεν είναι έγκυρη εικόνα"
+
+[err_attach_refusal_target_changed]
+other = "η συνεδρία προορισμού άλλαξε"
+
+[err_attach_refusal_unsupported_type]
+other = "μη υποστηριζόμενος τύπος αρχείου"
+
+[err_error_code]
+other = "κωδικός σφάλματος {{.Code}}"
+
+[err_attach_missing_put_url]
+other = "λείπει το URL μεταφόρτωσης στον χώρο αποθήκευσης αντικειμένων."
+
+[err_attach_chunks_no_path]
+other = "η τμηματική μεταφόρτωση στο backend δεν επέστρεψε διαδρομή συνημμένου."
+
+[err_attach_presign_single]
+other = "αποτυχία λήψης URL μεταφόρτωσης για το συνημμένο {{.File}}: {{.Err}}"
+
+[err_attach_put_failed]
+other = "αποτυχία μεταφόρτωσης του συνημμένου {{.File}} στον χώρο αποθήκευσης αντικειμένων: {{.Err}}"
+
+[err_attach_presign_parts]
+other = "αποτυχία λήψης URL πολυτμηματικής μεταφόρτωσης για το συνημμένο {{.File}}: {{.Err}}"
+
+[err_attach_refused]
+other = "το backend απέρριψε τη μεταφόρτωση του συνημμένου {{.File}}: {{.Reason}}"
+
+[err_attach_missing_part_url]
+other = "το backend δεν επέστρεψε URL μεταφόρτωσης για το τμήμα {{.Part}} του συνημμένου {{.File}}."
+
+[err_attach_put_part_failed]
+other = "αποτυχία μεταφόρτωσης του τμήματος {{.Part}} του συνημμένου {{.File}} στον χώρο αποθήκευσης αντικειμένων: {{.Err}}"
+
+[err_attach_stat]
+other = "αδύνατος ο έλεγχος του αρχείου συνημμένου {{.Path}}: {{.Err}}"
+
+[err_attach_is_dir]
+other = "η διαδρομή συνημμένου δεν μπορεί να είναι κατάλογος: {{.Path}}"
+
+[err_attach_too_large]
+other = "το αρχείο συνημμένου {{.Path}} υπερβαίνει το όριο μεγέθους των 256 MiB."
+
+[err_attach_invalid_name]
+other = "μη έγκυρο όνομα αρχείου συνημμένου: {{.Path}}"
+
+[err_attach_read]
+other = "αποτυχία ανάγνωσης του αρχείου συνημμένου {{.Path}}: {{.Err}}"
+
+[err_attach_begin]
+other = "αποτυχία έναρξης μεταφόρτωσης για το συνημμένο {{.File}}: {{.Err}}"
+
+[err_request_refused]
+other = "το αίτημα απορρίφθηκε"
+
+[err_attach_chunk_failed]
+other = "αποτυχία μεταφόρτωσης του συνημμένου {{.File}}: {{.Err}}"
+
+[err_attach_unsupported_mode]
+other = "το backend επέστρεψε μη υποστηριζόμενη λειτουργία μεταφόρτωσης συνημμένου: {{.Mode}}"
+
+[err_attach_403_fallback]
+other = "η μεταφόρτωση του συνημμένου {{.File}} στον χώρο αποθήκευσης αντικειμένων επέστρεψε HTTP 403 και η εναλλακτική τμηματική μεταφόρτωση στο backend απέτυχε: {{.Err}}"
+
+[err_attach_complete]
+other = "αποτυχία ολοκλήρωσης μεταφόρτωσης για το συνημμένο {{.File}}: {{.Err}}"
+
+[err_attach_save_refused]
+other = "το backend απέρριψε την αποθήκευση του συνημμένου {{.File}}: {{.Reason}}"
+
+[err_attach_missing_alias]
+other = "το backend δεν επέστρεψε αποθηκευμένη διαδρομή για το συνημμένο {{.File}}."
+
+[err_response_too_large]
+one = "το σώμα της απόκρισης υπερβαίνει το όριο μεγέθους ({{.Limit}} byte)."
+other = "το σώμα της απόκρισης υπερβαίνει το όριο μεγέθους ({{.Limit}} bytes)."
+
+[err_server_refused]
+other = "το αίτημα απορρίφθηκε από τον διακομιστή"
+
+[err_colon_prefix]
+other = "{{.Prefix}}: "
+
+[err_request_failed_prefix]
+other = "το αίτημα προς {{.Target}} απέτυχε: "
+
+[err_prefix_read_response]
+other = "{{.Prefix}}: αποτυχία ανάγνωσης απόκρισης: "
+
+[err_read_response_prefix]
+other = "αποτυχία ανάγνωσης απόκρισης από {{.Target}}: "
+
+[err_connect_host_prefix]
+other = "αδύνατη η σύνδεση με τον κεντρικό υπολογιστή του Grok Bot"
+
+[err_target_failed_detail]
+other = "{{.Target}} απέτυχε: {{.Detail}}"
+
+[err_request_failed_simple]
+other = "το αίτημα προς {{.Target}} απέτυχε"
+
+[err_host_connect_detail]
+other = "αδύνατη η σύνδεση με τον κεντρικό υπολογιστή του Grok Bot: {{.Detail}}"
+
+[err_missing_gateway_url]
+other = "το backend δεν επέστρεψε URL πύλης Grok Bot."
+
+[box_invalid_host]
+other = "(μη έγκυρος κεντρικός υπολογιστής)"
+
+[err_stream_frame_too_large]
+other = "το πλαίσιο ροής του backend υπερβαίνει το όριο μεγέθους."
+
+[err_stream_unsupported_flags]
+other = "η ροή του backend περιέχει μη υποστηριζόμενες σημαίες πλαισίου: 0x{{.Flags}}"
+
+[err_stream_decompress]
+other = "αποτυχία αποσυμπίεσης πλαισίου ροής backend: {{.Err}}"
+
+[err_stream_decompress_read]
+other = "αποτυχία ανάγνωσης αποσυμπιεσμένου πλαισίου ροής backend: {{.Err}}"
+
+[err_stream_decompress_verify]
+other = "αποτυχία επαλήθευσης αποσυμπιεσμένου πλαισίου ροής backend: {{.Err}}"
+
+[err_stream_json_parse]
+other = "αποτυχία ανάλυσης JSON στο πλαίσιο ροής backend: {{.Err}}"
+
+[err_missing_backend_params]
+other = "λείπουν οι παράμετροι σύνδεσης του backend."
+
+[err_missing_watch_agent_ids]
+other = "λείπουν τα ID των συνεδριών-στόχων για παρακολούθηση."
+
+[err_connect_prefix]
+other = "η σύνδεση με {{.Target}} απέτυχε: "
+
+[err_connect_detail]
+other = "η σύνδεση με {{.Target}} απέτυχε: {{.Detail}}"
+
+[err_stream_stalled]
+other = "η ροή συμβάντων του backend σταμάτησε να αποκρίνεται· επανασύνδεση."
+
+[err_sse_connect_http]
+other = "η σύνδεση στο /events απέτυχε (HTTP {{.Status}}): {{.Detail}}"
+
+[err_sse_event_too_large]
+one = "το συμβάν SSE της πύλης υπερβαίνει το όριο μεγέθους ({{.Limit}} byte)."
+other = "το συμβάν SSE της πύλης υπερβαίνει το όριο μεγέθους ({{.Limit}} bytes)."
+
+[card_desktop_fallback_detail]
+other = "Αυτό το αίτημα πρέπει να διεκπεραιωθεί στην εφαρμογή υπολογιστή Grok Bot."
+
+[turn_failure_default]
+other = "Η σειρά απέτυχε."
+
+[err_base64_empty]
+other = "κενό περιεχόμενο"
+
+[err_base64_decode]
+other = "η αποκωδικοποίηση Base64 απέτυχε"
+
+[err_no_gateway_or_backend]
+other = "δεν υπάρχει διαθέσιμη σύνδεση πύλης ή backend."
+
+[err_delete_no_gateway]
+other = "αποτυχία διαγραφής {{.Name}}: αδύνατη η επικοινωνία με την πύλη sandbox για αφαίρεση της τοπικής εγγραφής."
+
+[err_delete_gateway_refused]
+other = "αποτυχία διαγραφής {{.Name}}: η πύλη απέρριψε το αίτημα διαγραφής."
+
+[err_delete_failed_err]
+other = "αποτυχία διαγραφής {{.Name}}: {{.Err}}"
+
+[err_delete_still_present]
+other = "αποτυχία διαγραφής {{.Name}}: το bot εξακολουθεί να υπάρχει στη λίστα."
+
+[err_secrets_plaintext]
+other = "απόρριψη ανάγνωσης μη κρυπτογραφημένης μορφής διαπιστευτηρίων."
+
+[err_secrets_invalid_scope]
+other = "μη έγκυρη μορφή εμβέλειας διαπιστευτηρίων."
+
+[err_secrets_missing_decryptor]
+other = "λείπει ο τοπικός αποκρυπτογράφος διαπιστευτηρίων."
+
+[err_secrets_unsupported_file_key]
+other = "τα διαπιστευτήρια είναι συνδεδεμένα με μη υποστηριζόμενο κλειδί αρχείου."
+
+[err_secrets_missing_encryptor]
+other = "λείπει ο τοπικός κρυπτογράφος διαπιστευτηρίων."
+
+[err_secrets_missing_field]
+other = "λείπει το κρυπτογραφημένο πεδίο διαπιστευτηρίων"
+
+[err_secrets_unsupported_version]
+other = "μη υποστηριζόμενη έκδοση τοπικών διαπιστευτηρίων Grok Bot."
+
+[err_secrets_parse_accounts]
+other = "αδύνατη η ανάλυση των δεδομένων λογαριασμού Grok Bot· συνδεθείτε ξανά στην εφαρμογή υπολογιστή."
+
+[err_secrets_not_found]
+other = "δεν βρέθηκαν δεδομένα σύνδεσης Grok Bot· συνδεθείτε πρώτα στην εφαρμογή υπολογιστή."
+
+[err_secrets_read]
+other = "αδύνατη η ανάγνωση των δεδομένων σύνδεσης Grok Bot: {{.Err}}"
+
+[err_secrets_invalid_format]
+other = "μη έγκυρη μορφή δεδομένων σύνδεσης Grok Bot."
+
+[err_secrets_no_active_account]
+other = "δεν υπάρχει συνδεδεμένος λογαριασμός Grok Bot· συνδεθείτε πρώτα στην εφαρμογή υπολογιστή."
+
+[err_secrets_writeback_missing]
+other = "το τοπικό αρχείο διαπιστευτηρίων δεν υπάρχει πλέον· παράλειψη επανεγγραφής ανανεωμένου token."
+
+[err_secrets_writeback_read]
+other = "αδύνατη η ανάγνωση του τοπικού αρχείου διαπιστευτηρίων· παράλειψη επανεγγραφής ανανεωμένου token: {{.Err}}"
+
+[err_secrets_writeback_format]
+other = "μη έγκυρη μορφή τοπικού αρχείου διαπιστευτηρίων· παράλειψη επανεγγραφής ανανεωμένου token."
+
+[err_secrets_writeback_account_removed]
+other = "ο τρέχων λογαριασμός αφαιρέθηκε από τα τοπικά διαπιστευτήρια· παράλειψη επανεγγραφής ανανεωμένου token."
+
+[err_secrets_writeback_multi_account]
+other = "τα τοπικά διαπιστευτήρια άλλαξαν σε μορφή πολλαπλών λογαριασμών· παράλειψη επανεγγραφής ανανεωμένου token."
+
+[err_secrets_missing_path]
+other = "λείπει η διαδρομή του τοπικού αρχείου διαπιστευτηρίων."
+
+[err_session_missing]
+other = "λείπει η συνεδρία σύνδεσης."
+
+[err_session_expired]
+other = "η συνεδρία έληξε· ανοίξτε την εφαρμογή υπολογιστή Grok Bot και συνδεθείτε ξανά."
+
+[err_session_dpop]
+other = "το token ανανέωσης προστατεύεται από DPoP της εφαρμογής υπολογιστή και έχει λήξει· ανοίξτε την εφαρμογή υπολογιστή Grok Bot για ανανέωση της συνεδρίας."
+
+[err_session_no_refresh_token]
+other = "η συνεδρία δεν διαθέτει token ανανέωσης· ανοίξτε την εφαρμογή υπολογιστή Grok Bot και συνδεθείτε ξανά."
+
+[err_refresh_request_prefix]
+other = "το αίτημα ανανέωσης token απέτυχε: "
+
+[err_refresh_read_prefix]
+other = "αποτυχία ανάγνωσης απόκρισης ανανέωσης token: "
+
+[err_refresh_http_failed]
+other = "η συνεδρία έληξε και η ανανέωση του token απέτυχε (HTTP {{.Status}})· ανοίξτε την εφαρμογή υπολογιστή Grok Bot και συνδεθείτε ξανά."
+
+[err_refresh_invalid_response]
+other = "η ανανέωση token επέστρεψε μη αναγνώσιμη απόκριση· ανοίξτε την εφαρμογή υπολογιστή Grok Bot και συνδεθείτε ξανά."
+
+[err_refresh_revoked]
+other = "η συνεδρία ανακλήθηκε από τον διακομιστή· ανοίξτε την εφαρμογή υπολογιστή Grok Bot και συνδεθείτε ξανά."
+
+[err_refresh_missing_access]
+other = "η απόκριση ανανέωσης token δεν περιλάμβανε νέο token πρόσβασης· ανοίξτε την εφαρμογή υπολογιστή Grok Bot και συνδεθείτε ξανά."
+
+[platform_macos_keychain]
+other = "Κλειδοθήκη macOS"
+
+[err_platform_unsupported_appdata]
+other = "η αυτόματη αναζήτηση καταλόγου δεδομένων Grok Bot δεν υποστηρίζεται σε αυτή την πλατφόρμα· ορίστε το app_data_dir στις ρυθμίσεις."
+
+[err_platform_unsupported_secrets]
+other = "η ανάγνωση κρυπτογραφημένων τοπικών διαπιστευτηρίων Grok Bot δεν υποστηρίζεται σε αυτή την πλατφόρμα."
+
+[err_platform_dpapi_empty_key]
+other = "το τοπικό κλειδί κρυπτογράφησης του Grok Bot είναι κενό."
+
+[err_platform_dpapi_unprotect]
+other = "ο τρέχων χρήστης Windows δεν μπορεί να αποκρυπτογραφήσει το τοπικό κλειδί του Grok Bot μέσω DPAPI· εκτελέστε υπό τον ίδιο λογαριασμό Windows που χρησιμοποιήθηκε για τη σύνδεση στο Grok Bot."
+
+[err_platform_key_length]
+other = "μη αναμενόμενο μήκος τοπικού κλειδιού Grok Bot."
+
+[err_platform_windows_appdata]
+other = "αδύνατος ο εντοπισμός του καταλόγου δεδομένων Grok Bot: δεν έχουν οριστεί ούτε το APPDATA ούτε ο αρχικός κατάλογος χρήστη."
+
+[err_platform_darwin_appdata]
+other = "αδύνατος ο εντοπισμός του καταλόγου δεδομένων Grok Bot: ο αρχικός κατάλογος χρήστη είναι άγνωστος."
+
+[err_platform_linux_appdata]
+other = "αδύνατος ο εντοπισμός του καταλόγου δεδομένων Grok Bot: δεν έχουν οριστεί ούτε το XDG_CONFIG_HOME ούτε ο αρχικός κατάλογος χρήστη."
+
+[err_platform_missing_dpapi]
+other = "λείπει η συνάρτηση αποκρυπτογράφησης Windows DPAPI."
+
+[err_platform_read_local_state]
+other = "αδύνατη η ανάγνωση του Local State του Grok Bot: {{.Err}}"
+
+[err_platform_missing_encrypted_key]
+other = "λείπει το κρυπτογραφημένο κλειδί από το Local State του Grok Bot."
+
+[err_platform_bad_key_base64]
+other = "μη έγκυρη μορφή Base64 στο κρυπτογραφημένο κλειδί του Grok Bot."
+
+[err_platform_unsupported_key_format]
+other = "μη υποστηριζόμενη μορφή κρυπτογράφησης κλειδιού Grok Bot (αναμενόταν DPAPI)."
+
+[err_platform_cred_base64]
+other = "αποτυχία αποκωδικοποίησης Base64 των διαπιστευτηρίων."
+
+[err_platform_cred_v10]
+other = "τα διαπιστευτήρια δεν αντιστοιχούν στην αναμενόμενη μορφή κρυπτογράφησης v10."
+
+[err_platform_cred_gcm]
+other = "αποτυχία αποκρυπτογράφησης διαπιστευτηρίων με AES-256-GCM."
+
+[err_platform_missing_keyring_reader]
+other = "λείπει ο αναγνώστης κλειδοθήκης συστήματος."
+
+[err_platform_keyring_empty]
+other = "η κλειδοθήκη συστήματος επέστρεψε κενό κωδικό πρόσβασης."
+
+[err_platform_cred_format]
+other = "τα διαπιστευτήρια δεν αντιστοιχούν στην αναμενόμενη μορφή κρυπτογράφησης."
+
+[err_platform_cred_length]
+other = "μη έγκυρο μήκος κρυπτογραφημένου κειμένου διαπιστευτηρίων."
+
+[err_platform_cred_cbc_utf8]
+other = "μη έγκυρη αποκρυπτογραφημένη έξοδος διαπιστευτηρίων AES-128-CBC."
+
+[err_platform_cred_cbc]
+other = "αποτυχία αποκρυπτογράφησης διαπιστευτηρίων με AES-128-CBC."
+
+[err_platform_keyring_timeout]
+other = "έληξε το χρονικό όριο ανάγνωσης του κωδικού κρυπτογράφησης Grok Bot από {{.Source}}."
+
+[err_platform_keyring_missing_tool]
+other = "το {{.Tool}} δεν βρέθηκε· αδύνατη η ανάγνωση του κωδικού κρυπτογράφησης Grok Bot από {{.Source}}."
+
+[err_platform_keyring_read]
+other = "αποτυχία ανάγνωσης του κωδικού κρυπτογράφησης Grok Bot από {{.Source}}· βεβαιωθείτε ότι είστε συνδεδεμένοι στο Grok Bot και ότι η κλειδοθήκη είναι ξεκλείδωτη."
+
+[err_platform_keyring_not_found]
+other = "ο κωδικός κρυπτογράφησης Grok Bot δεν βρέθηκε στο {{.Source}}."
+
+[asar_meeting_join_consent_notice]
+other = "Συνεννοείστε πάντα με τους συμμετέχοντες πριν προσθέσετε το Bot σε μια σύσκεψη. Οι συμμετέχοντες μπορούν να δουν ότι το Bot κάνει απομαγνητοφώνηση."
+
+[asar_card_title_meeting]
+other = "Ενημερώστε πρώτα τους συμμετέχοντες"
+
+[asar_approval_sensitive_action]
+other = "Ευαίσθητη ενέργεια"
+
+[asar_mcp_desc_with_server]
+other = "{{.Description}} με {{.ServerDisplayName}}"
+
+[asar_mcp_server_tool_dest]
+other = "Χρήση του εργαλείου {{.ToolName}} της υπηρεσίας {{.ServerDisplayName}} για {{.DestinationHint}}"
+
+[asar_mcp_server_tool]
+other = "Χρήση του εργαλείου {{.ToolName}} της υπηρεσίας {{.ServerDisplayName}}"
+
+[asar_mcp_tool_dest]
+other = "Χρήση του εργαλείου {{.ToolName}} μιας συνδεδεμένης υπηρεσίας για {{.DestinationHint}}"
+
+[asar_mcp_tool]
+other = "Χρήση του εργαλείου {{.ToolName}} μιας συνδεδεμένης υπηρεσίας"
+
+[asar_mcp_server]
+other = "Χρήση της υπηρεσίας {{.ServerDisplayName}}"
+
+[asar_mcp_default]
+other = "Χρήση μιας συνδεδεμένης υπηρεσίας"
+
+[asar_shell_host_desc_wd]
+other = "{{.Description}} στον τοπικό υπολογιστή σας από τον κατάλογο {{.WorkingDirectory}}"
+
+[asar_shell_host_desc]
+other = "{{.Description}} στον τοπικό υπολογιστή σας"
+
+[asar_shell_host_wd]
+other = "Εκτέλεση εντολής στον τοπικό υπολογιστή σας από {{.WorkingDirectory}}"
+
+[asar_shell_host]
+other = "Εκτέλεση εντολής στον τοπικό υπολογιστή σας"
+
+[asar_shell_box_desc_wd]
+other = "{{.Description}} στον υπολογιστή του Grok Bot από τον κατάλογο {{.WorkingDirectory}}"
+
+[asar_shell_box_desc]
+other = "{{.Description}} στον υπολογιστή του Grok Bot"
+
+[asar_shell_box_wd]
+other = "Εκτέλεση εντολής στον υπολογιστή του Grok Bot από τον κατάλογο {{.WorkingDirectory}}"
+
+[asar_shell_box]
+other = "Εκτέλεση εντολής στον υπολογιστή του Grok Bot"
+
+[asar_phone_call]
+other = "Πραγματοποίηση τηλεφωνικής κλήσης προς {{.Destination}}"
+
+[asar_phone_call_context]
+other = "Κοινή χρήση περιεχομένου με την κλήση σας"
+
+[asar_meeting_schedule]
+other = "Προγραμματισμός: {{.Meeting}}"
+
+[asar_meeting_join]
+other = "Συμμετοχή στο {{.Meeting}}"
+
+[asar_meeting_instruction]
+other = "Αποθήκευση οδηγίας για τη σύσκεψη {{.Meeting}}: «{{.Instruction}}»"
+
+[asar_approval_needed]
+other = "Απαιτείται έγκριση: {{.Resolved}}"
+
+[asar_approval_claim_email]
+other = "Απαιτείται έγκριση για τη δέσμευση του {{.Address}}"
+
+[asar_card_cookie_origin]
+other = "Το Bot θέλει να χρησιμοποιήσει τις υπάρχουσες συνδέσεις σας"
+
+[asar_card_connector_grant]
+other = "Να επιτρέπεται το {{.Connector}} για αυτή τη σειρά"
+
+[asar_card_virtual_card]
+other = "Έγκριση κάρτας για {{.MerchantName}}"
+
+[asar_card_publish_proposal]
+other = "Δημοσίευση του {{.Slug}};"
+
+[asar_card_x_money]
+other = "Εγκρίνετε στην εφαρμογή X"
+
+[asar_card_wallet_shop]
+other = "Έγκριση στο Shop"
+
+[asar_card_credential_request_default]
+other = "Αίτημα πρόσβασης 1Password"

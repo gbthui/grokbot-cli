@@ -1,0 +1,976 @@
+[list_separator]
+other = ", "
+
+[help_usage]
+other = '''grokbot — yerel Grok Bot masaüstü oturumunu yeniden kullanan CLI istemcisi
+
+Kullanım
+  grokbot whoami
+  grokbot config [init [--force] | path]
+  grokbot box
+  grokbot agents
+  grokbot create <ad> [açıklama]
+  grokbot delete --agent <ad-veya-id>
+  grokbot send [--agent <ad-veya-id>] [--from <gönderen-bot> [--to <alıcı-bot>]] [--attach <dosya-yolu>]... [--reply-to <girdi-id> [--quote <alıntı>]] [--wait] [--timeout <saniye>] [<mesaj>]
+  grokbot agent-send --from <gönderen-bot> --to <alıcı-bot> [--reply-to <girdi-id>] [--wait] [--timeout <saniye>] <mesaj>
+  grokbot wait [--agent <ad-veya-id>] [--nonce <nonce>] [--timeout <saniye>]
+  grokbot tail [--agent <ad-veya-id>] [--limit <sayı>]
+  grokbot stop [--agent <ad-veya-id>]
+  grokbot pending [--agent <ad-veya-id>]
+  grokbot reply [--agent <ad-veya-id>] [--entry <girdi-id>] [--wait] [--timeout <saniye>] <seçenek-veya-metin>
+  grokbot allow [--agent <ad-veya-id>] [--entry <girdi-id>] [--always] [--wait] [--timeout <saniye>]
+  grokbot deny [--agent <ad-veya-id>] [--entry <girdi-id>] [--wait] [--timeout <saniye>]
+  grokbot health
+  grokbot call [--backend] <komut> [--body <JSON>] [--unsafe]
+
+Genel Seçenekler
+  --config <yol>       TOML yapılandırma dosyası yolu (varsayılan ~/.grokbot/config.toml veya GROKBOT_CONFIG)
+  --proxy <proxy>      Bu komut için proxy'yi geçersiz kıl (http://127.0.0.1:10808, socks5://127.0.0.1:10808, direct, system, env, auto)
+  --lang <dil>         Görüntüleme dilini ayarla (ör. en, zh-CN, ja, auto; ayrıca GROKBOT_LANG veya config.toml)
+  --debug              Hata ayıklama günlüklerini stderr'e yaz (ayrıca GROKBOT_DEBUG; --json veya GROKBOT_LOG_FORMAT=json ile JSONL üretir)
+  --log-level <düzey>  Günlük düzeyini ayarla (silent, warn, debug; ayrıca GROKBOT_LOG_LEVEL veya config.toml)
+  --json               JSON biçiminde çıktı ver
+
+Notlar
+  Kimlik bilgileri oturum açmış yerel Grok Bot uygulamasından okunur; erişim token'ları hiçbir zaman yazdırılmaz.
+  agents ve create sırasıyla list ve new takma adlarını kabul eder.
+  * ile işaretlenen oturum, masaüstü uygulamasında en son seçilen bot'tur; hedef bot'u --agent (veya -a) ile belirtin.
+  --wait geçerli turun bitmesini bekler (varsayılan --timeout 180s); bekleyen seçenekler veya onay kartları gelirse erken döner ve bunları listeler.
+  allow varsayılan olarak yalnızca bu işlemi onaylar; benzer işlemlere kalıcı izin vermek için --always kullanın; deny bu işlemi reddeder.
+'''
+
+[template_config]
+other = '''# Grok Bot CLI yapılandırma dosyası
+# Varsayılan yol: ~/.grokbot/config.toml
+# --config <yol> veya GROKBOT_CONFIG ortam değişkeni ile de ayarlanabilir
+
+# Grok Bot masaüstü veri dizini (işletim sistemi varsayılanı için boş bırakın: Windows %APPDATA%\Grok Bot, macOS ~/Library/Application Support/Grok Bot, Linux $XDG_CONFIG_HOME/Grok Bot veya ~/.config/Grok Bot)
+app_data_dir = ""
+
+# Backend Connect RPC uç nokta URL'si
+backend_url = "https://api2.cursor.sh"
+
+# Görüntüleme dili: işletim sistemi yerel ayarını izlemek için boş bırakın veya "auto" yapın (desteklenmiyorsa "en" kullanılır)
+# --lang <dil> veya GROKBOT_LANG ortam değişkeni ile de geçersiz kılınabilir
+lang = ""
+
+# Günlük düzeyi: boş bırakıldığında release derlemelerinde "warn", debug derlemelerinde "debug" olur
+# Değerler: "silent" (günlük yok), "warn" (geri dönüşler, eksik içerik, geri yazma hataları ve bekleme zaman aşımları/hataları), "debug" (istek ve akış ayrıntıları)
+# --debug, --log-level <düzey> veya GROKBOT_DEBUG / GROKBOT_LOG_LEVEL ile de geçersiz kılınabilir (biçim için GROKBOT_LOG_FORMAT=text|json)
+log_level = ""
+
+[proxy]
+# Proxy modu:
+#   "auto"   - Ayarlanmışsa aşağıdaki url değerini kullan; aksi halde HTTPS_PROXY / ALL_PROXY / HTTP_PROXY, Windows sistem proxy'sini ve yaygın yerel proxy bağlantı noktalarını kontrol et (varsayılan)
+#   "fixed"  - Her zaman aşağıdaki url değerini (veya ayrı backend / gateway geçersiz kılmalarını) kullan
+#   "system" - Yalnızca Windows sistem proxy'sini oku (HKCU Internet Settings)
+#   "env"    - Yalnızca HTTPS_PROXY / ALL_PROXY / HTTP_PROXY / NO_PROXY ortam değişkenlerini kullan
+#   "direct" - Proxy kullanmadan doğrudan bağlan
+mode = "auto"
+
+# Genel proxy URL'si; http://, https://, socks5://, socks5h:// destekler
+# Örnek: "http://127.0.0.1:10808" veya "socks5://127.0.0.1:10808"
+url = ""
+
+# İsteğe bağlı: backend ve ağ geçidi için ayrı proxy belirleyin (mode ve url ayarlarına göre önceliklidir)
+# Bir proxy URL'si veya "direct" / "system" / "env" kabul eder; yukarıdaki genel ayarları kullanmak için boş bırakın
+# backend api2.cursor.sh hedefine, gateway ise EnsureSandBox tarafından döndürülen sandbox ağ geçidine karşılık gelir
+backend = ""
+gateway = ""
+
+# Virgül veya noktalı virgülle ayrılmış atlama listesi (alan adları, .sonek, IP'ler, CIDR, 127.*, <local>)
+no_proxy = "localhost,127.0.0.1,::1"
+'''
+
+[err_invalid_locale]
+other = "desteklenmeyen dil {{.Value}} (beklenen \"auto\" veya şunlardan biri: {{.Supported}})"
+
+[err_invalid_locale_source]
+other = "{{.Target}} için geçersiz dil {{.Value}} (beklenen \"auto\" veya şunlardan biri: {{.Supported}})"
+
+[err_wait_session_uninitialized]
+other = "bekleme oturumu başlatılmamış."
+
+[turn_timeout_notice]
+other = "Bekleme zaman aşımına uğradı (uzaktaki görev hâlâ çalışıyor ve kesilmedi); şu ana kadar alınan çıktı:"
+
+[turn_timeout_hint_nonce]
+other = "Sonuçları almaya devam etmek için daha sonra grokbot wait --nonce {{.Nonce}} çalıştırın."
+
+[turn_timeout_hint_no_nonce]
+other = "En son durumu ve sonuçları görmek için daha sonra grokbot wait, grokbot pending veya grokbot tail çalıştırın."
+
+[turn_needs_you_notice]
+other = "Geçerli tur bekleyen kullanıcı istekleri nedeniyle duraklatıldı:"
+
+[turn_failure_notice]
+other = "Geçerli tur başarısız oldu: {{.Summary}}"
+
+[cmd_config_init_done]
+other = "Varsayılan yapılandırma dosyası yazıldı: {{.Path}}"
+
+[config_state_uncreated]
+other = "oluşturulmamış (varsayılanlar kullanılıyor; oluşturmak için grokbot config init çalıştırın)"
+
+[config_state_loaded]
+other = "yüklendi"
+
+[config_line_config]
+other = "Yapılandırma     {{.Path}} ({{.State}})"
+
+[config_line_data]
+other = "Veri             {{.AppDataDir}}"
+
+[config_line_backend]
+other = "Backend          {{.BackendURL}}"
+
+[config_line_language]
+other = "Dil              {{.Locale}}  [{{.Source}}]"
+
+[config_line_log]
+other = "Günlük           {{.Level}}  [{{.Source}}]"
+
+[config_line_proxy_mode]
+other = "Proxy modu       {{.Mode}}"
+
+[config_line_proxy_backend]
+other = "Backend proxy    {{.Proxy}}  [{{.Source}}]"
+
+[config_line_proxy_gateway]
+other = "Ağ geçidi proxy  {{.Proxy}}  [{{.Source}}]"
+
+[unknown]
+other = "bilinmiyor"
+
+[whoami_no_email]
+other = "(e-posta yok)"
+
+[whoami_line_account]
+other = "Hesap  {{.Email}}"
+
+[whoami_line_team]
+other = "Ekip   {{.TeamID}}"
+
+[whoami_line_expires]
+other = "Bitiş  {{.Expires}}"
+
+[usage_create]
+other = "kullanım: grokbot create <ad> [açıklama]"
+
+[cmd_create_done]
+other = "Oluşturuldu: {{.Name}}  {{.ID}}"
+
+[box_token_missing]
+other = "eksik"
+
+[box_token_ready]
+other = "mevcut"
+
+[box_line_host]
+other = "Ana makine  {{.Host}}"
+
+[box_line_state]
+other = "Durum       {{.State}}"
+
+[box_line_cluster]
+other = "Küme        {{.Cluster}}"
+
+[box_line_token]
+other = "Token       {{.Token}}"
+
+[health_ok]
+other = "Ağ geçidi sağlıklı"
+
+[health_unhealthy]
+other = "Ağ geçidi sağlıksız"
+
+[err_agent_send_missing_from]
+other = "--from <gönderen-bot> ile gönderen bot belirtilmelidir."
+
+[err_agent_send_missing_to]
+other = "--to veya --agent ile alıcı bot belirtilmelidir."
+
+[err_agent_send_no_attach]
+other = "botlar arası mesajlarda ek desteklenmez; --attach seçeneğini kaldırın."
+
+[err_agent_send_no_quote]
+other = "botlar arası mesajlarda --quote desteklenmez."
+
+[err_missing_message_text]
+other = "lütfen gönderilecek bir mesaj yazın."
+
+[err_agent_send_refused]
+other = "backend bot mesajı teslimatını reddetti: {{.Code}}"
+
+[cmd_agent_send_done]
+other = "{{.From}} -> {{.To}} gönderildi ({{.Code}})"
+
+[err_delete_missing_target]
+other = "silme işlemi hedef gerektirir: grokbot delete --agent <ad-veya-id>"
+
+[cmd_delete_done]
+other = "Silindi: {{.Name}}"
+
+[cmd_stop_done]
+other = "Durduruldu: {{.Name}}"
+
+[cmd_stop_not_running]
+other = "{{.Name}} çalışmıyor"
+
+[err_widget_invalid_option]
+other = "geçersiz seçenek; kullanılabilir değerler: {{.Options}}"
+
+[usage_reply]
+other = "kullanım: grokbot reply <seçenek-veya-metin>"
+
+[err_reply_submit_failed]
+other = "gönderim başarısız: {{.Reason}}"
+
+[err_reply_not_accepted]
+other = "gönderim başarısız: sunucu yanıtı kabul etmedi."
+
+[cmd_reply_done]
+other = "Yanıtlandı: {{.Value}}"
+
+[err_card_desktop_only]
+other = "bu onay isteği Grok Bot masaüstü uygulamasında işlenmelidir."
+
+[err_card_missing_request_id]
+other = "bu istekte requestId eksik olduğundan gönderilemiyor."
+
+[err_approval_refused]
+other = "onay isteği sunucu tarafından reddedildi: {{.Reason}}"
+
+[err_approval_not_accepted]
+other = "onay isteği sunucu tarafından kabul edilmedi."
+
+[cmd_allow_done]
+other = "İzin verildi: {{.EntryID}} ({{.Resolution}})"
+
+[cmd_deny_done]
+other = "Reddedildi: {{.EntryID}} ({{.Resolution}})"
+
+[err_attach_empty_path]
+other = "lütfen --attach için geçerli bir dosya yolu belirtin."
+
+[err_send_empty]
+other = "lütfen mesaj metni girin veya --attach ile bir ek belirtin."
+
+[err_quote_requires_reply_to]
+other = "--quote yalnızca --reply-to ile birlikte kullanılabilir."
+
+[err_send_failed_reason]
+other = "mesaj gönderilemedi: {{.Reason}}"
+
+[err_send_failed]
+other = "mesaj gönderilemedi."
+
+[err_send_unknown_delivery]
+other = "backend bilinmeyen teslimat durumu döndürdü: {{.Delivery}}"
+
+[err_send_rejected_code]
+other = "mesaj sunucu tarafından reddedildi: {{.Code}}"
+
+[err_send_rejected]
+other = "mesaj sunucu tarafından reddedildi."
+
+[err_send_unconfirmed]
+other = "sunucu mesaj teslimatını onaylamadı."
+
+[cmd_send_done]
+other = "{{.Name}} hedefine gönderildi"
+
+[usage_call_backend]
+other = "kullanım: grokbot call --backend <yöntem> [--body <JSON>] [--unsafe]"
+
+[usage_call]
+other = "kullanım: grokbot call [--backend] <komut> [--body <JSON>] [--unsafe]"
+
+[err_call_unsafe_backend]
+other = "{{.Name}} backend yöntemi sunucu durumunu değiştiriyor veya hassas kimlik bilgilerini okuyor; çalıştırmak için --unsafe ekleyin."
+
+[err_call_unsafe_gateway]
+other = "{{.Name}} komutu ana makine durumunu veya kimlik bilgilerini değiştiriyor; çalıştırmak için --unsafe ekleyin."
+
+[err_body_invalid_json]
+other = "--body geçerli bir JSON değil."
+
+[err_body_must_be_object]
+other = "--backend çağrıları için --body bir JSON nesnesi olmalıdır."
+
+[err_flag_empty]
+other = "{{.Flag}} boş olamaz."
+
+[err_canceled]
+other = "işlem iptal edildi."
+
+[err_timeout_out_of_range]
+other = "--timeout aralık dışında."
+
+[err_unknown_command]
+other = "bilinmeyen komut: {{.Command}}. Kullanım için grokbot help çalıştırın."
+
+[err_flag_invalid_bool]
+other = "{{.Flag}} için geçersiz değer: {{.Value}} (beklenen: true, false)."
+
+[err_flag_unknown]
+other = "bilinmeyen seçenek: {{.Flag}}."
+
+[err_flag_missing_value]
+other = "{{.Flag}} seçeneği bir değer gerektirir."
+
+[err_flag_positive_int]
+other = "--{{.Flag}} pozitif bir tam sayı olmalıdır."
+
+[err_flag_positive_float]
+other = "--{{.Flag}} pozitif bir sayı olmalıdır."
+
+[err_home_dir_unknown]
+other = "kullanıcı giriş dizini belirlenemiyor; yapılandırma dosyası yolu belirtmek için --config kullanın."
+
+[err_config_read]
+other = "yapılandırma dosyası okunamıyor ({{.Path}}): {{.Err}}"
+
+[err_config_parse]
+other = "yapılandırma dosyası ayrıştırılamadı ({{.Path}}): {{.Err}}"
+
+[err_config_unknown_keys]
+other = "yapılandırma dosyası ({{.Path}}) bilinmeyen anahtarlar içeriyor: {{.Keys}}"
+
+[err_config_lang]
+other = "lang: {{.Err}}"
+
+[err_config_log_level]
+other = "log_level: {{.Err}}"
+
+[err_proxy_flag_invalid]
+other = "geçersiz --proxy değeri: {{.Err}}"
+
+[err_proxy_mode_invalid]
+other = "geçersiz proxy.mode: {{.Value}} (beklenen: auto, fixed, system, env, direct)"
+
+[err_proxy_url_invalid]
+other = "geçersiz proxy.url: {{.Err}}"
+
+[err_proxy_fixed_requires_url]
+other = "\"fixed\" proxy.mode için proxy.url (veya proxy.backend / proxy.gateway) gerekir."
+
+[err_proxy_target_invalid]
+other = "geçersiz {{.Field}}: {{.Err}}"
+
+[err_config_exists]
+other = "yapılandırma dosyası zaten var: {{.Path}} (üzerine yazmak için --force kullanın)"
+
+[err_config_mkdir]
+other = "yapılandırma dizini oluşturulamadı: {{.Err}}"
+
+[err_config_write]
+other = "yapılandırma dosyası yazılamadı: {{.Err}}"
+
+[err_log_level_invalid]
+other = "geçersiz günlük düzeyi {{.Value}} (beklenen: silent, warn, debug)"
+
+[err_env_debug_invalid]
+other = "geçersiz GROKBOT_DEBUG değeri: {{.Value}} (beklenen: 0, 1, true, false, json)"
+
+[err_env_log_level]
+other = "geçersiz GROKBOT_LOG_LEVEL: {{.Err}}"
+
+[err_flag_log_level]
+other = "geçersiz --log-level: {{.Err}}"
+
+[err_env_log_format_invalid]
+other = "geçersiz GROKBOT_LOG_FORMAT değeri: {{.Value}} (beklenen: text, json)"
+
+[err_proxy_empty]
+other = "proxy URL'si boş"
+
+[err_proxy_invalid_format]
+other = "geçersiz proxy URL biçimi"
+
+[err_proxy_unsupported_scheme]
+other = "desteklenmeyen proxy şeması {{.Scheme}} (desteklenen: http, https, socks5, socks5h)"
+
+[err_proxy_missing_host]
+other = "proxy URL'sinde ana makine adı eksik"
+
+[err_proxy_env_invalid]
+other = "{{.Var}} ortam değişkeninde geçersiz proxy URL'si: {{.Err}}"
+
+[err_proxy_windows_invalid]
+other = "geçersiz Windows sistem proxy URL'si: {{.Err}}"
+
+[err_no_agents_available]
+other = "kullanılabilir bot yok; grokbot create ile veya Grok Bot masaüstü uygulamasında bir tane oluşturun."
+
+[err_multiple_agents_no_default]
+other = "birden fazla bot mevcut ve masaüstü uygulamasında hiçbiri seçili değil; --agent <ad-veya-id> ile birini belirtin."
+
+[err_ambiguous_agent_id]
+other = "{{.Query}} ile eşleşen birden fazla bot var; hedefi ID ile belirtin."
+
+[err_ambiguous_agent_exact_or_id]
+other = "{{.Query}} ile eşleşen birden fazla bot var; tam adı veya ID'yi belirtin."
+
+[err_agent_not_found]
+other = "{{.Query}} ile eşleşen bot bulunamadı. Kullanılabilir botları listelemek için grokbot agents çalıştırın."
+
+[agent_state_running]
+other = "çalışıyor"
+
+[agent_state_pending]
+other = "bekliyor"
+
+[agent_state_idle]
+other = "boşta"
+
+[agent_badge_group]
+other = "[grup] "
+
+[agents_empty]
+other = "Kullanılabilir oturum yok."
+
+[agent_unnamed]
+other = "(adsız)"
+
+[agent_list_row]
+other = "{{.Mark}} {{.Badge}}{{.Name}}\t{{.State}}\tokunmamış {{.Unread}}\t{{.ID}}"
+
+[card_title_widget]
+other = "Seçenek seçin"
+
+[card_title_local_tool]
+other = "Yerel araç izni"
+
+[card_title_auto_review]
+other = "Onay gerekli"
+
+[card_title_desktop]
+other = "Masaüstü onayı"
+
+[card_heading_with_author]
+other = "{{.Index}}. {{.Title}} ({{.Author}})  {{.EntryID}}"
+
+[cards_none]
+other = "Bekleyen istek yok."
+
+[err_cards_none]
+other = "bekleyen istek yok."
+
+[err_card_not_found]
+other = "{{.EntryID}} girdisi bulunamadı."
+
+[err_cards_multiple]
+other = "birden fazla bekleyen istek var; listelemek için grokbot pending çalıştırın ve --entry <id> belirtin."
+
+[speaker_bot_pair]
+other = "bot {{.From}} -> {{.To}}"
+
+[speaker_from_bot]
+other = "{{.From}} botundan"
+
+[speaker_to_bot]
+other = "{{.To}} botuna"
+
+[speaker_user]
+other = "Kullanıcı"
+
+[attachment_unnamed_file]
+other = "adsız dosya"
+
+[attachment_line]
+other = "[ek] {{.Name}}{{.Dim}}"
+
+[attachment_line_path]
+other = "[ek] {{.Name}}{{.Dim}}  {{.Path}}"
+
+[attachment_alt_line]
+other = "Açıklama: {{.Alt}}"
+
+[attachment_unnamed_user]
+other = "adsız ek"
+
+[speaker_notice]
+other = "Sistem bildirimi"
+
+[visualization_title]
+other = "[grafik] {{.Title}}"
+
+[visualization_empty]
+other = "[grafik]"
+
+[widget_replied]
+other = "Yanıtlandı: {{.Answer}}"
+
+[tail_empty]
+other = "(görüntülenecek mesaj yok)"
+
+[turn_no_new_text]
+other = "(bu turda yeni metin yanıtı yok)"
+
+[err_use_box_too_many_uploads]
+other = "çok fazla eşzamanlı yükleme; daha sonra tekrar deneyin"
+
+[err_use_box_team_unavailable]
+other = "ekip ortamı kullanılamıyor"
+
+[err_use_box_computer_unreachable]
+other = "ana makineye ulaşılamıyor"
+
+[err_use_box_server_write_failed]
+other = "sunucu eki yazamadı"
+
+[err_attach_refusal_too_large]
+other = "dosya boyutu sınırı aşıyor"
+
+[err_attach_refusal_agent_full]
+other = "bu oturum için ek depolama alanı dolu"
+
+[err_attach_refusal_expired]
+other = "yükleme oturumunun süresi doldu"
+
+[err_attach_refusal_incomplete]
+other = "yükleme parçaları eksik"
+
+[err_attach_refusal_size_mismatch]
+other = "yüklenen boyut bildirilen boyutla eşleşmiyor"
+
+[err_attach_refusal_not_an_image]
+other = "dosya geçerli bir görüntü değil"
+
+[err_attach_refusal_target_changed]
+other = "hedef oturum değişti"
+
+[err_attach_refusal_unsupported_type]
+other = "desteklenmeyen dosya türü"
+
+[err_error_code]
+other = "hata kodu {{.Code}}"
+
+[err_attach_missing_put_url]
+other = "nesne depolama yükleme URL'si eksik."
+
+[err_attach_chunks_no_path]
+other = "backend parçalı yüklemesi bir ek yolu döndürmedi."
+
+[err_attach_presign_single]
+other = "{{.File}} eki için yükleme URL'si alınamadı: {{.Err}}"
+
+[err_attach_put_failed]
+other = "{{.File}} eki nesne depolamaya yüklenemedi: {{.Err}}"
+
+[err_attach_presign_parts]
+other = "{{.File}} eki için çok parçalı yükleme URL'leri alınamadı: {{.Err}}"
+
+[err_attach_refused]
+other = "backend {{.File}} ekinin yüklenmesini reddetti: {{.Reason}}"
+
+[err_attach_missing_part_url]
+other = "backend, {{.File}} ekinin {{.Part}}. parçası için yükleme URL'si döndürmedi."
+
+[err_attach_put_part_failed]
+other = "{{.File}} ekinin {{.Part}}. parçası nesne depolamaya yüklenemedi: {{.Err}}"
+
+[err_attach_stat]
+other = "{{.Path}} ek dosyası okunamıyor: {{.Err}}"
+
+[err_attach_is_dir]
+other = "ek yolu bir dizin olamaz: {{.Path}}"
+
+[err_attach_too_large]
+other = "{{.Path}} ek dosyası 256 MiB boyut sınırını aşıyor."
+
+[err_attach_invalid_name]
+other = "geçersiz ek dosya adı: {{.Path}}"
+
+[err_attach_read]
+other = "{{.Path}} ek dosyası okunamadı: {{.Err}}"
+
+[err_attach_begin]
+other = "{{.File}} eki için yükleme başlatılamadı: {{.Err}}"
+
+[err_request_refused]
+other = "istek reddedildi"
+
+[err_attach_chunk_failed]
+other = "{{.File}} eki yüklenemedi: {{.Err}}"
+
+[err_attach_unsupported_mode]
+other = "backend desteklenmeyen bir ek yükleme modu döndürdü: {{.Mode}}"
+
+[err_attach_403_fallback]
+other = "{{.File}} eki için nesne depolama yüklemesi HTTP 403 döndürdü ve yedek backend parçalı yüklemesi başarısız oldu: {{.Err}}"
+
+[err_attach_complete]
+other = "{{.File}} ekinin yüklenmesi tamamlanamadı: {{.Err}}"
+
+[err_attach_save_refused]
+other = "backend {{.File}} ekini kaydetmeyi reddetti: {{.Reason}}"
+
+[err_attach_missing_alias]
+other = "backend {{.File}} eki için kaydedilmiş bir yol döndürmedi."
+
+[err_response_too_large]
+one = "yanıt gövdesi boyut sınırını aşıyor ({{.Limit}} bayt)."
+other = "yanıt gövdesi boyut sınırını aşıyor ({{.Limit}} bayt)."
+
+[err_server_refused]
+other = "istek sunucu tarafından reddedildi"
+
+[err_colon_prefix]
+other = "{{.Prefix}}: "
+
+[err_request_failed_prefix]
+other = "{{.Target}} isteği başarısız: "
+
+[err_prefix_read_response]
+other = "{{.Prefix}}: yanıt okunamadı: "
+
+[err_read_response_prefix]
+other = "{{.Target}} yanıtı okunamadı: "
+
+[err_connect_host_prefix]
+other = "Grok Bot ana makinesine bağlanılamıyor"
+
+[err_target_failed_detail]
+other = "{{.Target}} başarısız: {{.Detail}}"
+
+[err_request_failed_simple]
+other = "{{.Target}} isteği başarısız"
+
+[err_host_connect_detail]
+other = "Grok Bot ana makinesine bağlanılamıyor: {{.Detail}}"
+
+[err_missing_gateway_url]
+other = "backend bir Grok Bot ağ geçidi URL'si döndürmedi."
+
+[box_invalid_host]
+other = "(geçersiz ana makine)"
+
+[err_stream_frame_too_large]
+other = "backend akış çerçevesi boyut sınırını aşıyor."
+
+[err_stream_unsupported_flags]
+other = "backend akışı desteklenmeyen çerçeve bayrakları içeriyor: 0x{{.Flags}}"
+
+[err_stream_decompress]
+other = "backend akış çerçevesi açılamadı: {{.Err}}"
+
+[err_stream_decompress_read]
+other = "açılmış backend akış çerçevesi okunamadı: {{.Err}}"
+
+[err_stream_decompress_verify]
+other = "açılmış backend akış çerçevesi doğrulanamadı: {{.Err}}"
+
+[err_stream_json_parse]
+other = "backend akış çerçevesindeki JSON ayrıştırılamadı: {{.Err}}"
+
+[err_missing_backend_params]
+other = "backend bağlantı parametreleri eksik."
+
+[err_missing_watch_agent_ids]
+other = "izlenecek hedef oturum ID'leri eksik."
+
+[err_connect_prefix]
+other = "{{.Target}} bağlantısı başarısız: "
+
+[err_connect_detail]
+other = "{{.Target}} bağlantısı başarısız: {{.Detail}}"
+
+[err_stream_stalled]
+other = "backend olay akışı yanıt vermeyi durdurdu; yeniden bağlanılıyor."
+
+[err_sse_connect_http]
+other = "/events bağlantısı başarısız (HTTP {{.Status}}): {{.Detail}}"
+
+[err_sse_event_too_large]
+one = "ağ geçidi SSE olayı boyut sınırını aşıyor ({{.Limit}} bayt)."
+other = "ağ geçidi SSE olayı boyut sınırını aşıyor ({{.Limit}} bayt)."
+
+[card_desktop_fallback_detail]
+other = "Bu istek Grok Bot masaüstü uygulamasında işlenmelidir."
+
+[turn_failure_default]
+other = "Tur başarısız oldu."
+
+[err_base64_empty]
+other = "boş içerik"
+
+[err_base64_decode]
+other = "Base64 çözme başarısız"
+
+[err_no_gateway_or_backend]
+other = "kullanılabilir ağ geçidi veya backend bağlantısı yok."
+
+[err_delete_no_gateway]
+other = "{{.Name}} silinemedi: yerel kaydı kaldırmak için sandbox ağ geçidine ulaşılamıyor."
+
+[err_delete_gateway_refused]
+other = "{{.Name}} silinemedi: ağ geçidi silme isteğini reddetti."
+
+[err_delete_failed_err]
+other = "{{.Name}} silinemedi: {{.Err}}"
+
+[err_delete_still_present]
+other = "{{.Name}} silinemedi: bot hâlâ listede."
+
+[err_secrets_plaintext]
+other = "şifrelenmemiş kimlik bilgisi biçimi okunamıyor."
+
+[err_secrets_invalid_scope]
+other = "geçersiz kimlik bilgisi kapsam biçimi."
+
+[err_secrets_missing_decryptor]
+other = "yerel kimlik bilgisi şifre çözücüsü eksik."
+
+[err_secrets_unsupported_file_key]
+other = "kimlik bilgileri desteklenmeyen bir dosya anahtarına bağlı."
+
+[err_secrets_missing_encryptor]
+other = "yerel kimlik bilgisi şifreleyicisi eksik."
+
+[err_secrets_missing_field]
+other = "şifrelenmiş kimlik bilgisi alanı eksik"
+
+[err_secrets_unsupported_version]
+other = "desteklenmeyen Grok Bot yerel kimlik bilgisi sürümü."
+
+[err_secrets_parse_accounts]
+other = "Grok Bot hesap verileri ayrıştırılamıyor; masaüstü uygulamasında yeniden oturum açın."
+
+[err_secrets_not_found]
+other = "Grok Bot giriş verileri bulunamadı; önce masaüstü uygulamasında oturum açın."
+
+[err_secrets_read]
+other = "Grok Bot giriş verileri okunamıyor: {{.Err}}"
+
+[err_secrets_invalid_format]
+other = "geçersiz Grok Bot giriş verisi biçimi."
+
+[err_secrets_no_active_account]
+other = "oturum açmış Grok Bot hesabı yok; önce masaüstü uygulamasında oturum açın."
+
+[err_secrets_writeback_missing]
+other = "yerel kimlik bilgileri dosyası artık mevcut değil; yenilenen token geri yazımı atlanıyor."
+
+[err_secrets_writeback_read]
+other = "yerel kimlik bilgileri dosyası okunamıyor; yenilenen token geri yazımı atlanıyor: {{.Err}}"
+
+[err_secrets_writeback_format]
+other = "geçersiz yerel kimlik bilgileri dosya biçimi; yenilenen token geri yazımı atlanıyor."
+
+[err_secrets_writeback_account_removed]
+other = "geçerli hesap yerel kimlik bilgilerinden kaldırıldı; yenilenen token geri yazımı atlanıyor."
+
+[err_secrets_writeback_multi_account]
+other = "yerel kimlik bilgileri çoklu hesap biçimine geçti; yenilenen token geri yazımı atlanıyor."
+
+[err_secrets_missing_path]
+other = "yerel kimlik bilgileri dosya yolu eksik."
+
+[err_session_missing]
+other = "giriş oturumu eksik."
+
+[err_session_expired]
+other = "oturumun süresi doldu; Grok Bot masaüstü uygulamasını açıp yeniden oturum açın."
+
+[err_session_dpop]
+other = "yenileme token'ı masaüstü DPoP ile korunuyor ve süresi doldu; oturumunuzu yenilemek için Grok Bot masaüstü uygulamasını açın."
+
+[err_session_no_refresh_token]
+other = "oturumda yenileme token'ı yok; Grok Bot masaüstü uygulamasını açıp yeniden oturum açın."
+
+[err_refresh_request_prefix]
+other = "token yenileme isteği başarısız: "
+
+[err_refresh_read_prefix]
+other = "token yenileme yanıtı okunamadı: "
+
+[err_refresh_http_failed]
+other = "oturumun süresi doldu ve token yenileme başarısız oldu (HTTP {{.Status}}); Grok Bot masaüstü uygulamasını açıp yeniden oturum açın."
+
+[err_refresh_invalid_response]
+other = "token yenileme ayrıştırılamayan bir yanıt döndürdü; Grok Bot masaüstü uygulamasını açıp yeniden oturum açın."
+
+[err_refresh_revoked]
+other = "oturum sunucu tarafından iptal edildi; Grok Bot masaüstü uygulamasını açıp yeniden oturum açın."
+
+[err_refresh_missing_access]
+other = "token yenileme yanıtı yeni bir erişim token'ı içermedi; Grok Bot masaüstü uygulamasını açıp yeniden oturum açın."
+
+[platform_macos_keychain]
+other = "macOS Anahtar Zinciri"
+
+[err_platform_unsupported_appdata]
+other = "bu platformda otomatik Grok Bot veri dizini araması desteklenmiyor; yapılandırmada app_data_dir değerini ayarlayın."
+
+[err_platform_unsupported_secrets]
+other = "bu platformda şifrelenmiş Grok Bot yerel kimlik bilgilerini okuma desteklenmiyor."
+
+[err_platform_dpapi_empty_key]
+other = "Grok Bot yerel şifreleme anahtarı boş."
+
+[err_platform_dpapi_unprotect]
+other = "geçerli Windows kullanıcısı Grok Bot yerel anahtarını DPAPI ile çözemiyor; Grok Bot'ta oturum açmak için kullanılan aynı Windows hesabıyla çalıştırın."
+
+[err_platform_key_length]
+other = "beklenmeyen Grok Bot yerel anahtar uzunluğu."
+
+[err_platform_windows_appdata]
+other = "Grok Bot veri dizini bulunamıyor: ne APPDATA ne de kullanıcı giriş dizini ayarlı."
+
+[err_platform_darwin_appdata]
+other = "Grok Bot veri dizini bulunamıyor: kullanıcı giriş dizini bilinmiyor."
+
+[err_platform_linux_appdata]
+other = "Grok Bot veri dizini bulunamıyor: ne XDG_CONFIG_HOME ne de kullanıcı giriş dizini ayarlı."
+
+[err_platform_missing_dpapi]
+other = "Windows DPAPI şifre çözme işlevi eksik."
+
+[err_platform_read_local_state]
+other = "Grok Bot Local State okunamıyor: {{.Err}}"
+
+[err_platform_missing_encrypted_key]
+other = "Grok Bot Local State içinde şifrelenmiş anahtar eksik."
+
+[err_platform_bad_key_base64]
+other = "Grok Bot şifrelenmiş anahtarında geçersiz Base64 biçimi."
+
+[err_platform_unsupported_key_format]
+other = "desteklenmeyen Grok Bot anahtar şifreleme biçimi (beklenen DPAPI)."
+
+[err_platform_cred_base64]
+other = "kimlik bilgileri Base64 ile çözülemedi."
+
+[err_platform_cred_v10]
+other = "kimlik bilgileri beklenen v10 şifreleme biçimiyle eşleşmiyor."
+
+[err_platform_cred_gcm]
+other = "kimlik bilgileri AES-256-GCM ile çözülemedi."
+
+[err_platform_missing_keyring_reader]
+other = "sistem anahtarlığı okuyucusu eksik."
+
+[err_platform_keyring_empty]
+other = "sistem anahtarlığı boş bir parola döndürdü."
+
+[err_platform_cred_format]
+other = "kimlik bilgileri beklenen şifreleme biçimiyle eşleşmiyor."
+
+[err_platform_cred_length]
+other = "geçersiz kimlik bilgisi şifreli metin uzunluğu."
+
+[err_platform_cred_cbc_utf8]
+other = "geçersiz AES-128-CBC çözülmüş kimlik bilgisi çıktısı."
+
+[err_platform_cred_cbc]
+other = "kimlik bilgileri AES-128-CBC ile çözülemedi."
+
+[err_platform_keyring_timeout]
+other = "{{.Source}} üzerinden Grok Bot şifreleme parolası okunurken zaman aşımı oluştu."
+
+[err_platform_keyring_missing_tool]
+other = "{{.Tool}} bulunamadı; {{.Source}} üzerinden Grok Bot şifreleme parolası okunamıyor."
+
+[err_platform_keyring_read]
+other = "{{.Source}} üzerinden Grok Bot şifreleme parolası okunamadı; Grok Bot'ta oturum açtığınızdan ve anahtarlığın kilidinin açık olduğundan emin olun."
+
+[err_platform_keyring_not_found]
+other = "{{.Source}} içinde Grok Bot şifreleme parolası bulunamadı."
+
+[asar_meeting_join_consent_notice]
+other = "Bot'u bir toplantıya eklemeden önce her zaman katılımcılara danışın. Katılımcılar Bot'un döküm aldığını görebilir."
+
+[asar_card_title_meeting]
+other = "Önce katılımcılara danışın"
+
+[asar_approval_sensitive_action]
+other = "Hassas işlem"
+
+[asar_mcp_desc_with_server]
+other = "{{.ServerDisplayName}} ile {{.Description}}"
+
+[asar_mcp_server_tool_dest]
+other = "{{.DestinationHint}} için {{.ServerDisplayName}} üzerindeki {{.ToolName}} aracını kullan"
+
+[asar_mcp_server_tool]
+other = "{{.ServerDisplayName}} üzerindeki {{.ToolName}} aracını kullan"
+
+[asar_mcp_tool_dest]
+other = "{{.DestinationHint}} için bağlı hizmetin {{.ToolName}} aracını kullan"
+
+[asar_mcp_tool]
+other = "Bağlı hizmetin {{.ToolName}} aracını kullan"
+
+[asar_mcp_server]
+other = "{{.ServerDisplayName}} kullan"
+
+[asar_mcp_default]
+other = "Bağlı bir hizmet kullan"
+
+[asar_shell_host_desc_wd]
+other = "Yerel bilgisayarınızdaki {{.WorkingDirectory}} dizininde {{.Description}}"
+
+[asar_shell_host_desc]
+other = "Yerel bilgisayarınızda {{.Description}}"
+
+[asar_shell_host_wd]
+other = "Yerel bilgisayarınızdaki {{.WorkingDirectory}} dizininde bir komut çalıştır"
+
+[asar_shell_host]
+other = "Yerel bilgisayarınızda bir komut çalıştır"
+
+[asar_shell_box_desc_wd]
+other = "Grok Bot'un bilgisayarındaki {{.WorkingDirectory}} dizininde {{.Description}}"
+
+[asar_shell_box_desc]
+other = "Grok Bot'un bilgisayarında {{.Description}}"
+
+[asar_shell_box_wd]
+other = "Grok Bot'un bilgisayarındaki {{.WorkingDirectory}} dizininde bir komut çalıştır"
+
+[asar_shell_box]
+other = "Grok Bot'un bilgisayarında bir komut çalıştır"
+
+[asar_phone_call]
+other = "{{.Destination}} numarasını telefonla ara"
+
+[asar_phone_call_context]
+other = "Aramanızla bağlam paylaşın"
+
+[asar_meeting_schedule]
+other = "{{.Meeting}} toplantısını zamanla"
+
+[asar_meeting_join]
+other = "{{.Meeting}} toplantısına katıl"
+
+[asar_meeting_instruction]
+other = "{{.Meeting}} toplantısı için talimat kaydet: “{{.Instruction}}”"
+
+[asar_approval_needed]
+other = "Onay gerekiyor: {{.Resolved}}"
+
+[asar_approval_claim_email]
+other = "{{.Address}} adresini almak için onay gerekiyor"
+
+[asar_card_cookie_origin]
+other = "Bot mevcut girişlerini kullanmak istiyor"
+
+[asar_card_connector_grant]
+other = "Bu tur için {{.Connector}} kullanımına izin ver"
+
+[asar_card_virtual_card]
+other = "{{.MerchantName}} için kart onayı"
+
+[asar_card_publish_proposal]
+other = "{{.Slug}} yayımlansın mı?"
+
+[asar_card_x_money]
+other = "X uygulamasında onaylayın"
+
+[asar_card_wallet_shop]
+other = "Shop'ta onaylayın"
+
+[asar_card_credential_request_default]
+other = "1Password erişim isteği"

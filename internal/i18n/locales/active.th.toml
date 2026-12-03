@@ -1,0 +1,974 @@
+[list_separator]
+other = ", "
+
+[help_usage]
+other = '''grokbot — ไคลเอนต์ CLI ที่ใช้เซสชันของแอปเดสก์ท็อป Grok Bot บนเครื่อง
+
+วิธีใช้
+  grokbot whoami
+  grokbot config [init [--force] | path]
+  grokbot box
+  grokbot agents
+  grokbot create <ชื่อ> [คำอธิบาย]
+  grokbot delete --agent <ชื่อหรือID>
+  grokbot send [--agent <ชื่อหรือID>] [--from <botผู้ส่ง> [--to <botผู้รับ>]] [--attach <เส้นทางไฟล์>]... [--reply-to <IDรายการ> [--quote <ข้อความอ้างอิง>]] [--wait] [--timeout <วินาที>] [<ข้อความ>]
+  grokbot agent-send --from <botผู้ส่ง> --to <botผู้รับ> [--reply-to <IDรายการ>] [--wait] [--timeout <วินาที>] <ข้อความ>
+  grokbot wait [--agent <ชื่อหรือID>] [--nonce <nonce>] [--timeout <วินาที>]
+  grokbot tail [--agent <ชื่อหรือID>] [--limit <จำนวน>]
+  grokbot stop [--agent <ชื่อหรือID>]
+  grokbot pending [--agent <ชื่อหรือID>]
+  grokbot reply [--agent <ชื่อหรือID>] [--entry <IDรายการ>] [--wait] [--timeout <วินาที>] <ตัวเลือกหรือข้อความ>
+  grokbot allow [--agent <ชื่อหรือID>] [--entry <IDรายการ>] [--always] [--wait] [--timeout <วินาที>]
+  grokbot deny [--agent <ชื่อหรือID>] [--entry <IDรายการ>] [--wait] [--timeout <วินาที>]
+  grokbot health
+  grokbot call [--backend] <คำสั่ง> [--body <JSON>] [--unsafe]
+
+ตัวเลือกส่วนกลาง
+  --config <เส้นทาง>   เส้นทางไฟล์ตั้งค่า TOML (ค่าเริ่มต้น ~/.grokbot/config.toml หรือ GROKBOT_CONFIG)
+  --proxy <พร็อกซี>    กำหนดพร็อกซีเฉพาะคำสั่งนี้ (http://127.0.0.1:10808, socks5://127.0.0.1:10808, direct, system, env, auto)
+  --lang <ภาษา>        ตั้งค่าภาษาแสดงผล (เช่น en, zh-CN, th, auto หรือผ่าน GROKBOT_LANG / config.toml)
+  --debug              เขียน log ดีบักไปที่ stderr (หรือ GROKBOT_DEBUG; แสดงเป็น JSONL เมื่อใช้กับ --json หรือ GROKBOT_LOG_FORMAT=json)
+  --log-level <ระดับ>  ตั้งค่าระดับ log (silent, warn, debug หรือผ่าน GROKBOT_LOG_LEVEL / config.toml)
+  --json               แสดงผลลัพธ์เป็นรูปแบบ JSON
+
+หมายเหตุ
+  ข้อมูลรับรองจะถูกอ่านจากแอป Grok Bot ที่ลงชื่อเข้าใช้บนเครื่อง และจะไม่มีการพิมพ์ access token ออกมา
+  agents และ create รองรับชื่อย่อ list และ new ตามลำดับ
+  เซสชันที่มีเครื่องหมาย * คือ bot ที่เลือกล่าสุดในแอปเดสก์ท็อป ระบุ bot เป้าหมายได้ด้วย --agent (หรือ -a)
+  --wait จะรอจนกว่ารอบการทำงานปัจจุบันจะจบ (ค่าเริ่มต้น --timeout 180s) หากมีตัวเลือกที่รอตอบหรือการ์ดขออนุมัติปรากฏขึ้น จะคืนค่าล่วงหน้าพร้อมแสดงรายการ
+  allow อนุญาตเฉพาะการดำเนินการครั้งนี้เป็นค่าเริ่มต้น ใส่ --always เพื่ออนุญาตการดำเนินการลักษณะเดียวกันถาวร ส่วน deny จะปฏิเสธการดำเนินการนี้
+'''
+
+[template_config]
+other = '''# ไฟล์ตั้งค่า Grok Bot CLI
+# เส้นทางเริ่มต้น: ~/.grokbot/config.toml
+# สามารถระบุผ่าน --config <เส้นทาง> หรือตัวแปรสภาพแวดล้อม GROKBOT_CONFIG ได้เช่นกัน
+
+# ไดเรกทอรีข้อมูลแอปเดสก์ท็อป Grok Bot (เว้นว่างเพื่อใช้ค่าเริ่มต้นของ OS: Windows %APPDATA%\Grok Bot, macOS ~/Library/Application Support/Grok Bot, Linux $XDG_CONFIG_HOME/Grok Bot หรือ ~/.config/Grok Bot)
+app_data_dir = ""
+
+# URL ปลายทางของ Connect RPC ฝั่งแบ็กเอนด์
+backend_url = "https://api2.cursor.sh"
+
+# ภาษาแสดงผล: เว้นว่างหรือตั้งเป็น "auto" เพื่อใช้ตามโลแคลของ OS (จะสลับกลับเป็น "en" หากไม่รองรับ)
+# สามารถกำหนดทับผ่าน --lang <ภาษา> หรือตัวแปรสภาพแวดล้อม GROKBOT_LANG ได้เช่นกัน
+lang = ""
+
+# ระดับ log: หากเว้นว่าง ค่าเริ่มต้นจะเป็น "warn" ในบิลด์ release และ "debug" ในบิลด์ debug
+# ค่าที่ใช้ได้: "silent" (ไม่แสดง log), "warn" (ค่าสำรอง, เนื้อหาหาย, เขียนกลับไม่สำเร็จ และหมดเวลา/ข้อผิดพลาดขณะรอ), "debug" (รายละเอียดคำขอและสตรีม)
+# สามารถกำหนดทับผ่าน --debug, --log-level <ระดับ> หรือ GROKBOT_DEBUG / GROKBOT_LOG_LEVEL ได้เช่นกัน (กำหนดรูปแบบด้วย GROKBOT_LOG_FORMAT=text|json)
+log_level = ""
+
+[proxy]
+# โหมดพร็อกซี:
+#   "auto"   - ใช้ url ด้านล่างหากกำหนดไว้ มิฉะนั้นจะตรวจสอบ HTTPS_PROXY / ALL_PROXY / HTTP_PROXY, พร็อกซีระบบ Windows และพอร์ตพร็อกซีในเครื่องทั่วไป (ค่าเริ่มต้น)
+#   "fixed"  - ใช้ url ด้านล่างเสมอ (หรือค่าที่กำหนดแยกสำหรับ backend / gateway)
+#   "system" - อ่านเฉพาะพร็อกซีระบบ Windows (HKCU Internet Settings)
+#   "env"    - ใช้เฉพาะตัวแปรสภาพแวดล้อม HTTPS_PROXY / ALL_PROXY / HTTP_PROXY / NO_PROXY
+#   "direct" - เชื่อมต่อโดยตรงโดยไม่ผ่านพร็อกซี
+mode = "auto"
+
+# URL พร็อกซีทั่วไป รองรับ http://, https://, socks5://, socks5h://
+# ตัวอย่าง: "http://127.0.0.1:10808" หรือ "socks5://127.0.0.1:10808"
+url = ""
+
+# ตัวเลือกเสริม: กำหนดพร็อกซีแยกสำหรับ backend และ gateway (มีลำดับความสำคัญเหนือ mode และ url)
+# ระบุเป็น URL พร็อกซี หรือ "direct" / "system" / "env" หากเว้นว่างจะใช้การตั้งค่าทั่วไปด้านบน
+# backend ใช้กับ api2.cursor.sh ส่วน gateway ใช้กับเกตเวย์แซนด์บ็อกซ์ที่ EnsureSandBox ส่งกลับมา
+backend = ""
+gateway = ""
+
+# รายการข้อยกเว้นพร็อกซีคั่นด้วยจุลภาคหรืออัฒภาค (โดเมน, .ส่วนต่อท้าย, IP, CIDR, 127.*, <local>)
+no_proxy = "localhost,127.0.0.1,::1"
+'''
+
+[err_invalid_locale]
+other = "ไม่รองรับภาษา {{.Value}} (ต้องเป็น \"auto\" หรือหนึ่งใน: {{.Supported}})"
+
+[err_invalid_locale_source]
+other = "ภาษาของ {{.Target}} ไม่ถูกต้อง: {{.Value}} (ต้องเป็น \"auto\" หรือหนึ่งใน: {{.Supported}})"
+
+[err_wait_session_uninitialized]
+other = "เซสชันการรอยังไม่ได้เริ่มต้น"
+
+[turn_timeout_notice]
+other = "หมดเวลารอ (งานระยะไกลยังคงทำงานอยู่และไม่ถูกขัดจังหวะ) ผลลัพธ์ที่ได้รับจนถึงตอนนี้:"
+
+[turn_timeout_hint_nonce]
+other = "รัน grokbot wait --nonce {{.Nonce}} ในภายหลังเพื่อรับผลลัพธ์ต่อ"
+
+[turn_timeout_hint_no_nonce]
+other = "รัน grokbot wait, grokbot pending หรือ grokbot tail ในภายหลังเพื่อตรวจสอบสถานะและผลลัพธ์ล่าสุด"
+
+[turn_needs_you_notice]
+other = "รอบการทำงานปัจจุบันหยุดชั่วคราวเนื่องจากมีคำขอที่รอการตอบกลับจากผู้ใช้:"
+
+[turn_failure_notice]
+other = "รอบการทำงานปัจจุบันล้มเหลว: {{.Summary}}"
+
+[cmd_config_init_done]
+other = "เขียนไฟล์ตั้งค่าเริ่มต้นแล้ว: {{.Path}}"
+
+[config_state_uncreated]
+other = "ยังไม่ถูกสร้าง (ใช้ค่าเริ่มต้น รัน grokbot config init เพื่อสร้าง)"
+
+[config_state_loaded]
+other = "โหลดแล้ว"
+
+[config_line_config]
+other = "การตั้งค่า       {{.Path}} ({{.State}})"
+
+[config_line_data]
+other = "ข้อมูล          {{.AppDataDir}}"
+
+[config_line_backend]
+other = "แบ็กเอนด์       {{.BackendURL}}"
+
+[config_line_language]
+other = "ภาษา          {{.Locale}}  [{{.Source}}]"
+
+[config_line_log]
+other = "Log           {{.Level}}  [{{.Source}}]"
+
+[config_line_proxy_mode]
+other = "โหมดพร็อกซี     {{.Mode}}"
+
+[config_line_proxy_backend]
+other = "พร็อกซีแบ็กเอนด์  {{.Proxy}}  [{{.Source}}]"
+
+[config_line_proxy_gateway]
+other = "พร็อกซีเกตเวย์   {{.Proxy}}  [{{.Source}}]"
+
+[unknown]
+other = "ไม่ทราบ"
+
+[whoami_no_email]
+other = "(ไม่มีอีเมล)"
+
+[whoami_line_account]
+other = "บัญชี     {{.Email}}"
+
+[whoami_line_team]
+other = "ทีม      {{.TeamID}}"
+
+[whoami_line_expires]
+other = "หมดอายุ  {{.Expires}}"
+
+[usage_create]
+other = "วิธีใช้: grokbot create <ชื่อ> [คำอธิบาย]"
+
+[cmd_create_done]
+other = "สร้างแล้ว: {{.Name}}  {{.ID}}"
+
+[box_token_missing]
+other = "ไม่มี"
+
+[box_token_ready]
+other = "พร้อมใช้งาน"
+
+[box_line_host]
+other = "โฮสต์     {{.Host}}"
+
+[box_line_state]
+other = "สถานะ    {{.State}}"
+
+[box_line_cluster]
+other = "คลัสเตอร์  {{.Cluster}}"
+
+[box_line_token]
+other = "โทเค็น    {{.Token}}"
+
+[health_ok]
+other = "เกตเวย์ปกติ"
+
+[health_unhealthy]
+other = "เกตเวย์ผิดปกติ"
+
+[err_agent_send_missing_from]
+other = "ต้องระบุ bot ผู้ส่งด้วย --from <botผู้ส่ง>"
+
+[err_agent_send_missing_to]
+other = "ต้องระบุ bot ผู้รับด้วย --to หรือ --agent"
+
+[err_agent_send_no_attach]
+other = "ข้อความระหว่าง bot ไม่รองรับไฟล์แนบ โปรดเอา --attach ออก"
+
+[err_agent_send_no_quote]
+other = "ข้อความระหว่าง bot ไม่รองรับ --quote"
+
+[err_missing_message_text]
+other = "โปรดระบุข้อความที่ต้องการส่ง"
+
+[err_agent_send_refused]
+other = "แบ็กเอนด์ปฏิเสธการส่งข้อความระหว่าง bot: {{.Code}}"
+
+[cmd_agent_send_done]
+other = "ส่งจาก {{.From}} ไปยัง {{.To}} แล้ว ({{.Code}})"
+
+[err_delete_missing_target]
+other = "การลบต้องระบุเป้าหมาย: grokbot delete --agent <ชื่อหรือID>"
+
+[cmd_delete_done]
+other = "ลบแล้ว: {{.Name}}"
+
+[cmd_stop_done]
+other = "หยุดแล้ว: {{.Name}}"
+
+[cmd_stop_not_running]
+other = "{{.Name}} ไม่ได้ทำงานอยู่"
+
+[err_widget_invalid_option]
+other = "ตัวเลือกไม่ถูกต้อง ค่าที่ใช้ได้: {{.Options}}"
+
+[usage_reply]
+other = "วิธีใช้: grokbot reply <ตัวเลือกหรือข้อความ>"
+
+[err_reply_submit_failed]
+other = "ส่งไม่สำเร็จ: {{.Reason}}"
+
+[err_reply_not_accepted]
+other = "ส่งไม่สำเร็จ: เซิร์ฟเวอร์ไม่ยอมรับคำตอบนี้"
+
+[cmd_reply_done]
+other = "ตอบกลับแล้ว: {{.Value}}"
+
+[err_card_desktop_only]
+other = "คำขออนุมัตินี้ต้องดำเนินการในแอปเดสก์ท็อป Grok Bot"
+
+[err_card_missing_request_id]
+other = "คำขอนี้ไม่มี requestId จึงไม่สามารถส่งได้"
+
+[err_approval_refused]
+other = "เซิร์ฟเวอร์ปฏิเสธคำขออนุมัติ: {{.Reason}}"
+
+[err_approval_not_accepted]
+other = "เซิร์ฟเวอร์ไม่ยอมรับคำขออนุมัติ"
+
+[cmd_allow_done]
+other = "อนุญาตแล้ว: {{.EntryID}} ({{.Resolution}})"
+
+[cmd_deny_done]
+other = "ปฏิเสธแล้ว: {{.EntryID}} ({{.Resolution}})"
+
+[err_attach_empty_path]
+other = "โปรดระบุเส้นทางไฟล์ที่ถูกต้องสำหรับ --attach"
+
+[err_send_empty]
+other = "โปรดระบุข้อความหรือระบุไฟล์แนบด้วย --attach"
+
+[err_quote_requires_reply_to]
+other = "ต้องใช้ --quote ร่วมกับ --reply-to"
+
+[err_send_failed_reason]
+other = "ส่งข้อความไม่สำเร็จ: {{.Reason}}"
+
+[err_send_failed]
+other = "ส่งข้อความไม่สำเร็จ"
+
+[err_send_unknown_delivery]
+other = "แบ็กเอนด์ส่งคืนสถานะการส่งที่ไม่รู้จัก: {{.Delivery}}"
+
+[err_send_rejected_code]
+other = "เซิร์ฟเวอร์ปฏิเสธข้อความ: {{.Code}}"
+
+[err_send_rejected]
+other = "เซิร์ฟเวอร์ปฏิเสธข้อความ"
+
+[err_send_unconfirmed]
+other = "เซิร์ฟเวอร์ไม่ยืนยันการส่งข้อความ"
+
+[cmd_send_done]
+other = "ส่งไปยัง {{.Name}} แล้ว"
+
+[usage_call_backend]
+other = "วิธีใช้: grokbot call --backend <เมธอด> [--body <JSON>] [--unsafe]"
+
+[usage_call]
+other = "วิธีใช้: grokbot call [--backend] <คำสั่ง> [--body <JSON>] [--unsafe]"
+
+[err_call_unsafe_backend]
+other = "เมธอดแบ็กเอนด์ {{.Name}} แก้ไขสถานะเซิร์ฟเวอร์หรืออ่านข้อมูลรับรองที่ละเอียดอ่อน ระบุ --unsafe เพื่อดำเนินการ"
+
+[err_call_unsafe_gateway]
+other = "คำสั่ง {{.Name}} แก้ไขสถานะโฮสต์หรือข้อมูลรับรอง ระบุ --unsafe เพื่อดำเนินการ"
+
+[err_body_invalid_json]
+other = "--body ไม่ใช่ JSON ที่ถูกต้อง"
+
+[err_body_must_be_object]
+other = "--body สำหรับการเรียก --backend ต้องเป็น JSON object"
+
+[err_flag_empty]
+other = "{{.Flag}} ต้องไม่ว่าง"
+
+[err_canceled]
+other = "ยกเลิกการดำเนินการแล้ว"
+
+[err_timeout_out_of_range]
+other = "--timeout อยู่นอกช่วงที่กำหนด"
+
+[err_unknown_command]
+other = "ไม่รู้จักคำสั่ง: {{.Command}} รัน grokbot help เพื่อดูวิธีใช้"
+
+[err_flag_invalid_bool]
+other = "ค่าของ {{.Flag}} ไม่ถูกต้อง: {{.Value}} (ต้องเป็น: true, false)"
+
+[err_flag_unknown]
+other = "ไม่รู้จักแฟล็ก: {{.Flag}}"
+
+[err_flag_missing_value]
+other = "แฟล็ก {{.Flag}} ต้องระบุค่า"
+
+[err_flag_positive_int]
+other = "--{{.Flag}} ต้องเป็นจำนวนเต็มบวก"
+
+[err_flag_positive_float]
+other = "--{{.Flag}} ต้องเป็นจำนวนบวก"
+
+[err_home_dir_unknown]
+other = "ไม่สามารถระบุไดเรกทอรีหลักของผู้ใช้ได้ โปรดระบุเส้นทางไฟล์ตั้งค่าด้วย --config"
+
+[err_config_read]
+other = "ไม่สามารถอ่านไฟล์ตั้งค่า {{.Path}}: {{.Err}}"
+
+[err_config_parse]
+other = "แยกวิเคราะห์ไฟล์ตั้งค่า {{.Path}} ไม่สำเร็จ: {{.Err}}"
+
+[err_config_unknown_keys]
+other = "ไฟล์ตั้งค่า {{.Path}} มีคีย์ที่ไม่รู้จัก: {{.Keys}}"
+
+[err_config_lang]
+other = "lang: {{.Err}}"
+
+[err_config_log_level]
+other = "log_level: {{.Err}}"
+
+[err_proxy_flag_invalid]
+other = "ค่า --proxy ไม่ถูกต้อง: {{.Err}}"
+
+[err_proxy_mode_invalid]
+other = "proxy.mode ไม่ถูกต้อง: {{.Value}} (ต้องเป็น: auto, fixed, system, env, direct)"
+
+[err_proxy_url_invalid]
+other = "proxy.url ไม่ถูกต้อง: {{.Err}}"
+
+[err_proxy_fixed_requires_url]
+other = "proxy.mode \"fixed\" ต้องกำหนด proxy.url (หรือ proxy.backend / proxy.gateway)"
+
+[err_proxy_target_invalid]
+other = "{{.Field}} ไม่ถูกต้อง: {{.Err}}"
+
+[err_config_exists]
+other = "มีไฟล์ตั้งค่านี้อยู่แล้ว: {{.Path}} (ระบุ --force เพื่อเขียนทับ)"
+
+[err_config_mkdir]
+other = "สร้างไดเรกทอรีตั้งค่าไม่สำเร็จ: {{.Err}}"
+
+[err_config_write]
+other = "เขียนไฟล์ตั้งค่าไม่สำเร็จ: {{.Err}}"
+
+[err_log_level_invalid]
+other = "ระดับ log {{.Value}} ไม่ถูกต้อง (ต้องเป็น: silent, warn, debug)"
+
+[err_env_debug_invalid]
+other = "ค่า GROKBOT_DEBUG ไม่ถูกต้อง: {{.Value}} (ต้องเป็น: 0, 1, true, false, json)"
+
+[err_env_log_level]
+other = "GROKBOT_LOG_LEVEL ไม่ถูกต้อง: {{.Err}}"
+
+[err_flag_log_level]
+other = "--log-level ไม่ถูกต้อง: {{.Err}}"
+
+[err_env_log_format_invalid]
+other = "ค่า GROKBOT_LOG_FORMAT ไม่ถูกต้อง: {{.Value}} (ต้องเป็น: text, json)"
+
+[err_proxy_empty]
+other = "URL พร็อกซีว่างเปล่า"
+
+[err_proxy_invalid_format]
+other = "รูปแบบ URL พร็อกซีไม่ถูกต้อง"
+
+[err_proxy_unsupported_scheme]
+other = "ไม่รองรับโปรโตคอลพร็อกซี {{.Scheme}} (รองรับ: http, https, socks5, socks5h)"
+
+[err_proxy_missing_host]
+other = "URL พร็อกซีไม่มีชื่อโฮสต์"
+
+[err_proxy_env_invalid]
+other = "URL พร็อกซีในตัวแปรสภาพแวดล้อม {{.Var}} ไม่ถูกต้อง: {{.Err}}"
+
+[err_proxy_windows_invalid]
+other = "URL พร็อกซีระบบ Windows ไม่ถูกต้อง: {{.Err}}"
+
+[err_no_agents_available]
+other = "ไม่มี bot ที่พร้อมใช้งาน โปรดสร้างด้วย grokbot create หรือในแอปเดสก์ท็อป Grok Bot"
+
+[err_multiple_agents_no_default]
+other = "มี bot หลายรายการและไม่ได้เลือกไว้ในแอปเดสก์ท็อป โปรดระบุด้วย --agent <ชื่อหรือID>"
+
+[err_ambiguous_agent_id]
+other = "มี bot หลายรายการที่ตรงกับ {{.Query}} โปรดระบุเป้าหมายด้วย ID"
+
+[err_ambiguous_agent_exact_or_id]
+other = "มี bot หลายรายการที่ตรงกับ {{.Query}} โปรดระบุชื่อเต็มหรือ ID"
+
+[err_agent_not_found]
+other = "ไม่พบ bot ที่ตรงกับ {{.Query}} รัน grokbot agents เพื่อดูรายการที่ใช้งานได้"
+
+[agent_state_running]
+other = "กำลังทำงาน"
+
+[agent_state_pending]
+other = "รอดำเนินการ"
+
+[agent_state_idle]
+other = "ว่าง"
+
+[agent_badge_group]
+other = "[กลุ่ม] "
+
+[agents_empty]
+other = "ไม่มีเซสชันที่พร้อมใช้งาน"
+
+[agent_unnamed]
+other = "(ไม่มีชื่อ)"
+
+[agent_list_row]
+other = "{{.Mark}} {{.Badge}}{{.Name}}\t{{.State}}\tยังไม่อ่าน {{.Unread}}\t{{.ID}}"
+
+[card_title_widget]
+other = "เลือกตัวเลือก"
+
+[card_title_local_tool]
+other = "สิทธิ์เครื่องมือบนเครื่อง"
+
+[card_title_auto_review]
+other = "ต้องอนุมัติ"
+
+[card_title_desktop]
+other = "การอนุมัติบนเดสก์ท็อป"
+
+[card_heading_with_author]
+other = "{{.Index}}. {{.Title}} ({{.Author}})  {{.EntryID}}"
+
+[cards_none]
+other = "ไม่มีคำขอที่รอดำเนินการ"
+
+[err_cards_none]
+other = "ไม่มีคำขอที่รอดำเนินการ"
+
+[err_card_not_found]
+other = "ไม่พบรายการ {{.EntryID}}"
+
+[err_cards_multiple]
+other = "มีคำขอที่รอดำเนินการหลายรายการ รัน grokbot pending เพื่อดูรายการและระบุด้วย --entry <ID>"
+
+[speaker_bot_pair]
+other = "bot {{.From}} -> {{.To}}"
+
+[speaker_from_bot]
+other = "จาก bot {{.From}}"
+
+[speaker_to_bot]
+other = "ถึง bot {{.To}}"
+
+[speaker_user]
+other = "ผู้ใช้"
+
+[attachment_unnamed_file]
+other = "ไฟล์ไม่มีชื่อ"
+
+[attachment_line]
+other = "[ไฟล์แนบ] {{.Name}}{{.Dim}}"
+
+[attachment_line_path]
+other = "[ไฟล์แนบ] {{.Name}}{{.Dim}}  {{.Path}}"
+
+[attachment_alt_line]
+other = "คำอธิบาย: {{.Alt}}"
+
+[attachment_unnamed_user]
+other = "ไฟล์แนบไม่มีชื่อ"
+
+[speaker_notice]
+other = "แจ้งเตือนระบบ"
+
+[visualization_title]
+other = "[แผนภูมิ] {{.Title}}"
+
+[visualization_empty]
+other = "[แผนภูมิ]"
+
+[widget_replied]
+other = "ตอบกลับแล้ว: {{.Answer}}"
+
+[tail_empty]
+other = "(ไม่มีข้อความที่จะแสดง)"
+
+[turn_no_new_text]
+other = "(ไม่มีข้อความตอบกลับใหม่ในรอบนี้)"
+
+[err_use_box_too_many_uploads]
+other = "มีการอัปโหลดพร้อมกันมากเกินไป โปรดลองอีกครั้งในภายหลัง"
+
+[err_use_box_team_unavailable]
+other = "สภาพแวดล้อมของทีมไม่พร้อมใช้งาน"
+
+[err_use_box_computer_unreachable]
+other = "ไม่สามารถเข้าถึงโฮสต์ได้"
+
+[err_use_box_server_write_failed]
+other = "เซิร์ฟเวอร์เขียนไฟล์แนบไม่สำเร็จ"
+
+[err_attach_refusal_too_large]
+other = "ขนาดไฟล์เกินขีดจำกัด"
+
+[err_attach_refusal_agent_full]
+other = "พื้นที่เก็บไฟล์แนบของเซสชันนี้เต็มแล้ว"
+
+[err_attach_refusal_expired]
+other = "เซสชันการอัปโหลดหมดอายุแล้ว"
+
+[err_attach_refusal_incomplete]
+other = "ชิ้นส่วนการอัปโหลดไม่สมบูรณ์"
+
+[err_attach_refusal_size_mismatch]
+other = "ขนาดที่อัปโหลดไม่ตรงกับขนาดที่ระบุไว้"
+
+[err_attach_refusal_not_an_image]
+other = "ไฟล์ไม่ใช่รูปภาพที่ถูกต้อง"
+
+[err_attach_refusal_target_changed]
+other = "เซสชันเป้าหมายมีการเปลี่ยนแปลง"
+
+[err_attach_refusal_unsupported_type]
+other = "ไม่รองรับประเภทไฟล์นี้"
+
+[err_error_code]
+other = "รหัสข้อผิดพลาด {{.Code}}"
+
+[err_attach_missing_put_url]
+other = "ไม่มี URL สำหรับอัปโหลดไปยัง object storage"
+
+[err_attach_chunks_no_path]
+other = "การอัปโหลดแบบแบ่งส่วนฝั่งแบ็กเอนด์ไม่ได้ส่งคืนเส้นทางไฟล์แนบ"
+
+[err_attach_presign_single]
+other = "รับ URL อัปโหลดสำหรับไฟล์แนบ {{.File}} ไม่สำเร็จ: {{.Err}}"
+
+[err_attach_put_failed]
+other = "อัปโหลดไฟล์แนบ {{.File}} ไปยัง object storage ไม่สำเร็จ: {{.Err}}"
+
+[err_attach_presign_parts]
+other = "รับ URL อัปโหลดแบบหลายส่วนสำหรับไฟล์แนบ {{.File}} ไม่สำเร็จ: {{.Err}}"
+
+[err_attach_refused]
+other = "แบ็กเอนด์ปฏิเสธการอัปโหลดไฟล์แนบ {{.File}}: {{.Reason}}"
+
+[err_attach_missing_part_url]
+other = "แบ็กเอนด์ไม่ได้ส่งคืน URL อัปโหลดสำหรับส่วนที่ {{.Part}} ของไฟล์แนบ {{.File}}"
+
+[err_attach_put_part_failed]
+other = "อัปโหลดส่วนที่ {{.Part}} ของไฟล์แนบ {{.File}} ไปยัง object storage ไม่สำเร็จ: {{.Err}}"
+
+[err_attach_stat]
+other = "ไม่สามารถอ่านข้อมูลไฟล์แนบ {{.Path}}: {{.Err}}"
+
+[err_attach_is_dir]
+other = "เส้นทางไฟล์แนบต้องไม่เป็นไดเรกทอรี: {{.Path}}"
+
+[err_attach_too_large]
+other = "ไฟล์แนบ {{.Path}} มีขนาดเกินขีดจำกัด 256 MiB"
+
+[err_attach_invalid_name]
+other = "ชื่อไฟล์แนบไม่ถูกต้อง: {{.Path}}"
+
+[err_attach_read]
+other = "อ่านไฟล์แนบ {{.Path}} ไม่สำเร็จ: {{.Err}}"
+
+[err_attach_begin]
+other = "เริ่มการอัปโหลดไฟล์แนบ {{.File}} ไม่สำเร็จ: {{.Err}}"
+
+[err_request_refused]
+other = "คำขอถูกปฏิเสธ"
+
+[err_attach_chunk_failed]
+other = "อัปโหลดไฟล์แนบ {{.File}} ไม่สำเร็จ: {{.Err}}"
+
+[err_attach_unsupported_mode]
+other = "แบ็กเอนด์ส่งคืนโหมดการอัปโหลดไฟล์แนบที่ไม่รองรับ: {{.Mode}}"
+
+[err_attach_403_fallback]
+other = "การอัปโหลดไฟล์แนบ {{.File}} ไปยัง object storage ได้รับ HTTP 403 และการอัปโหลดสำรองแบบแบ่งส่วนไปยังแบ็กเอนด์ไม่สำเร็จ: {{.Err}}"
+
+[err_attach_complete]
+other = "ดำเนินการอัปโหลดไฟล์แนบ {{.File}} ให้เสร็จสิ้นไม่สำเร็จ: {{.Err}}"
+
+[err_attach_save_refused]
+other = "แบ็กเอนด์ปฏิเสธการบันทึกไฟล์แนบ {{.File}}: {{.Reason}}"
+
+[err_attach_missing_alias]
+other = "แบ็กเอนด์ไม่ได้ส่งคืนเส้นทางที่บันทึกของไฟล์แนบ {{.File}}"
+
+[err_response_too_large]
+other = "เนื้อหาการตอบกลับมีขนาดเกินขีดจำกัด ({{.Limit}} ไบต์)"
+
+[err_server_refused]
+other = "เซิร์ฟเวอร์ปฏิเสธคำขอ"
+
+[err_colon_prefix]
+other = "{{.Prefix}}: "
+
+[err_request_failed_prefix]
+other = "คำขอ {{.Target}} ล้มเหลว: "
+
+[err_prefix_read_response]
+other = "{{.Prefix}}: อ่านการตอบกลับไม่สำเร็จ: "
+
+[err_read_response_prefix]
+other = "{{.Target}} อ่านการตอบกลับไม่สำเร็จ: "
+
+[err_connect_host_prefix]
+other = "ไม่สามารถเชื่อมต่อกับโฮสต์ Grok Bot"
+
+[err_target_failed_detail]
+other = "{{.Target}} ล้มเหลว: {{.Detail}}"
+
+[err_request_failed_simple]
+other = "คำขอ {{.Target}} ล้มเหลว"
+
+[err_host_connect_detail]
+other = "ไม่สามารถเชื่อมต่อกับโฮสต์ Grok Bot: {{.Detail}}"
+
+[err_missing_gateway_url]
+other = "แบ็กเอนด์ไม่ได้ส่งคืน URL เกตเวย์ของ Grok Bot"
+
+[box_invalid_host]
+other = "(โฮสต์ไม่ถูกต้อง)"
+
+[err_stream_frame_too_large]
+other = "เฟรมสตรีมจากแบ็กเอนด์มีขนาดเกินขีดจำกัด"
+
+[err_stream_unsupported_flags]
+other = "สตรีมจากแบ็กเอนด์มีแฟล็กเฟรมที่ไม่รองรับ: 0x{{.Flags}}"
+
+[err_stream_decompress]
+other = "แตกไฟล์เฟรมสตรีมจากแบ็กเอนด์ไม่สำเร็จ: {{.Err}}"
+
+[err_stream_decompress_read]
+other = "อ่านเฟรมสตรีมจากแบ็กเอนด์ที่แตกไฟล์แล้วไม่สำเร็จ: {{.Err}}"
+
+[err_stream_decompress_verify]
+other = "ตรวจสอบเฟรมสตรีมจากแบ็กเอนด์ที่แตกไฟล์แล้วไม่สำเร็จ: {{.Err}}"
+
+[err_stream_json_parse]
+other = "แยกวิเคราะห์ JSON ในเฟรมสตรีมจากแบ็กเอนด์ไม่สำเร็จ: {{.Err}}"
+
+[err_missing_backend_params]
+other = "ไม่มีพารามิเตอร์การเชื่อมต่อแบ็กเอนด์"
+
+[err_missing_watch_agent_ids]
+other = "ไม่มี ID เซสชันเป้าหมายสำหรับติดตาม"
+
+[err_connect_prefix]
+other = "เชื่อมต่อ {{.Target}} ไม่สำเร็จ: "
+
+[err_connect_detail]
+other = "เชื่อมต่อ {{.Target}} ไม่สำเร็จ: {{.Detail}}"
+
+[err_stream_stalled]
+other = "สตรีมเหตุการณ์จากแบ็กเอนด์หยุดชะงัก กำลังเชื่อมต่อใหม่"
+
+[err_sse_connect_http]
+other = "เชื่อมต่อ /events ไม่สำเร็จ (HTTP {{.Status}}): {{.Detail}}"
+
+[err_sse_event_too_large]
+other = "เหตุการณ์ SSE จากเกตเวย์มีขนาดเกินขีดจำกัด ({{.Limit}} ไบต์)"
+
+[card_desktop_fallback_detail]
+other = "คำขอนี้ต้องดำเนินการในแอปเดสก์ท็อป Grok Bot"
+
+[turn_failure_default]
+other = "รอบการทำงานล้มเหลว"
+
+[err_base64_empty]
+other = "เนื้อหาว่างเปล่า"
+
+[err_base64_decode]
+other = "ถอดรหัส Base64 ไม่สำเร็จ"
+
+[err_no_gateway_or_backend]
+other = "ไม่มีการเชื่อมต่อเกตเวย์หรือแบ็กเอนด์ที่พร้อมใช้งาน"
+
+[err_delete_no_gateway]
+other = "ลบ {{.Name}} ไม่สำเร็จ: ไม่สามารถเชื่อมต่อเกตเวย์แซนด์บ็อกซ์เพื่อลบระเบียนบนเครื่อง"
+
+[err_delete_gateway_refused]
+other = "ลบ {{.Name}} ไม่สำเร็จ: เกตเวย์ปฏิเสธคำขอลบ"
+
+[err_delete_failed_err]
+other = "ลบ {{.Name}} ไม่สำเร็จ: {{.Err}}"
+
+[err_delete_still_present]
+other = "ลบ {{.Name}} ไม่สำเร็จ: bot ยังคงอยู่ในรายการ"
+
+[err_secrets_plaintext]
+other = "ปฏิเสธการอ่านข้อมูลรับรองรูปแบบที่ไม่เข้ารหัส"
+
+[err_secrets_invalid_scope]
+other = "รูปแบบขอบเขตข้อมูลรับรองไม่ถูกต้อง"
+
+[err_secrets_missing_decryptor]
+other = "ไม่มีตัวถอดรหัสข้อมูลรับรองบนเครื่อง"
+
+[err_secrets_unsupported_file_key]
+other = "ข้อมูลรับรองผูกอยู่กับคีย์ไฟล์ที่ไม่รองรับ"
+
+[err_secrets_missing_encryptor]
+other = "ไม่มีตัวเข้ารหัสข้อมูลรับรองบนเครื่อง"
+
+[err_secrets_missing_field]
+other = "ขาดฟิลด์ข้อมูลรับรองที่เข้ารหัส"
+
+[err_secrets_unsupported_version]
+other = "ไม่รองรับเวอร์ชันข้อมูลรับรองบนเครื่องของ Grok Bot"
+
+[err_secrets_parse_accounts]
+other = "ไม่สามารถแยกวิเคราะห์ข้อมูลบัญชี Grok Bot ได้ โปรดลงชื่อเข้าใช้อีกครั้งในแอปเดสก์ท็อป"
+
+[err_secrets_not_found]
+other = "ไม่พบข้อมูลการเข้าสู่ระบบ Grok Bot โปรดลงชื่อเข้าใช้ในแอปเดสก์ท็อปก่อน"
+
+[err_secrets_read]
+other = "ไม่สามารถอ่านข้อมูลการเข้าสู่ระบบ Grok Bot: {{.Err}}"
+
+[err_secrets_invalid_format]
+other = "รูปแบบข้อมูลการเข้าสู่ระบบ Grok Bot ไม่ถูกต้อง"
+
+[err_secrets_no_active_account]
+other = "ไม่มีบัญชี Grok Bot ที่ลงชื่อเข้าใช้อยู่ โปรดลงชื่อเข้าใช้ในแอปเดสก์ท็อปก่อน"
+
+[err_secrets_writeback_missing]
+other = "ไม่มีไฟล์ข้อมูลรับรองบนเครื่องอยู่แล้ว ข้ามการเขียนกลับโทเค็นที่รีเฟรช"
+
+[err_secrets_writeback_read]
+other = "ไม่สามารถอ่านไฟล์ข้อมูลรับรองบนเครื่อง ข้ามการเขียนกลับโทเค็นที่รีเฟรช: {{.Err}}"
+
+[err_secrets_writeback_format]
+other = "รูปแบบไฟล์ข้อมูลรับรองบนเครื่องไม่ถูกต้อง ข้ามการเขียนกลับโทเค็นที่รีเฟรช"
+
+[err_secrets_writeback_account_removed]
+other = "บัญชีปัจจุบันถูกลบออกจากข้อมูลรับรองบนเครื่องแล้ว ข้ามการเขียนกลับโทเค็นที่รีเฟรช"
+
+[err_secrets_writeback_multi_account]
+other = "ข้อมูลรับรองบนเครื่องสลับเป็นรูปแบบหลายบัญชีแล้ว ข้ามการเขียนกลับโทเค็นที่รีเฟรช"
+
+[err_secrets_missing_path]
+other = "ไม่มีเส้นทางไฟล์ข้อมูลรับรองบนเครื่อง"
+
+[err_session_missing]
+other = "ไม่มีเซสชันการเข้าสู่ระบบ"
+
+[err_session_expired]
+other = "เซสชันหมดอายุ โปรดเปิดแอปเดสก์ท็อป Grok Bot แล้วลงชื่อเข้าใช้อีกครั้ง"
+
+[err_session_dpop]
+other = "โทเค็นรีเฟรชได้รับการป้องกันด้วย DPoP ของเดสก์ท็อปและหมดอายุแล้ว โปรดเปิดแอปเดสก์ท็อป Grok Bot เพื่อรีเฟรชเซสชัน"
+
+[err_session_no_refresh_token]
+other = "เซสชันไม่มีโทเค็นรีเฟรช โปรดเปิดแอปเดสก์ท็อป Grok Bot แล้วลงชื่อเข้าใช้อีกครั้ง"
+
+[err_refresh_request_prefix]
+other = "คำขอรีเฟรชโทเค็นล้มเหลว: "
+
+[err_refresh_read_prefix]
+other = "อ่านการตอบกลับการรีเฟรชโทเค็นไม่สำเร็จ: "
+
+[err_refresh_http_failed]
+other = "เซสชันหมดอายุและการรีเฟรชโทเค็นล้มเหลว (HTTP {{.Status}}) โปรดเปิดแอปเดสก์ท็อป Grok Bot แล้วลงชื่อเข้าใช้อีกครั้ง"
+
+[err_refresh_invalid_response]
+other = "การรีเฟรชโทเค็นส่งคืนการตอบกลับที่ไม่สามารถแยกวิเคราะห์ได้ โปรดเปิดแอปเดสก์ท็อป Grok Bot แล้วลงชื่อเข้าใช้อีกครั้ง"
+
+[err_refresh_revoked]
+other = "เซสชันถูกเซิร์ฟเวอร์เพิกถอนแล้ว โปรดเปิดแอปเดสก์ท็อป Grok Bot แล้วลงชื่อเข้าใช้อีกครั้ง"
+
+[err_refresh_missing_access]
+other = "การตอบกลับการรีเฟรชโทเค็นไม่มีโทเค็นการเข้าถึงใหม่ โปรดเปิดแอปเดสก์ท็อป Grok Bot แล้วลงชื่อเข้าใช้อีกครั้ง"
+
+[platform_macos_keychain]
+other = "macOS Keychain"
+
+[err_platform_unsupported_appdata]
+other = "แพลตฟอร์มนี้ไม่รองรับการค้นหาไดเรกทอรีข้อมูล Grok Bot อัตโนมัติ โปรดกำหนด app_data_dir ในการตั้งค่า"
+
+[err_platform_unsupported_secrets]
+other = "แพลตฟอร์มนี้ไม่รองรับการอ่านข้อมูลรับรองบนเครื่องที่เข้ารหัสของ Grok Bot"
+
+[err_platform_dpapi_empty_key]
+other = "คีย์การเข้ารหัสบนเครื่องของ Grok Bot ว่างเปล่า"
+
+[err_platform_dpapi_unprotect]
+other = "ผู้ใช้ Windows ปัจจุบันไม่สามารถถอดรหัสคีย์บนเครื่องของ Grok Bot ผ่าน DPAPI ได้ โปรดรันด้วยบัญชี Windows เดียวกับที่ใช้ลงชื่อเข้าใช้ Grok Bot"
+
+[err_platform_key_length]
+other = "ความยาวคีย์บนเครื่องของ Grok Bot ไม่ถูกต้อง"
+
+[err_platform_windows_appdata]
+other = "ไม่สามารถระบุตำแหน่งไดเรกทอรีข้อมูล Grok Bot: ไม่ได้ตั้งค่าทั้ง APPDATA และไดเรกทอรีหลักของผู้ใช้"
+
+[err_platform_darwin_appdata]
+other = "ไม่สามารถระบุตำแหน่งไดเรกทอรีข้อมูล Grok Bot: ไม่ทราบไดเรกทอรีหลักของผู้ใช้"
+
+[err_platform_linux_appdata]
+other = "ไม่สามารถระบุตำแหน่งไดเรกทอรีข้อมูล Grok Bot: ไม่ได้ตั้งค่าทั้ง XDG_CONFIG_HOME และไดเรกทอรีหลักของผู้ใช้"
+
+[err_platform_missing_dpapi]
+other = "ไม่มีฟังก์ชันถอดรหัส Windows DPAPI"
+
+[err_platform_read_local_state]
+other = "ไม่สามารถอ่าน Local State ของ Grok Bot: {{.Err}}"
+
+[err_platform_missing_encrypted_key]
+other = "ไม่มีคีย์ที่เข้ารหัสใน Local State ของ Grok Bot"
+
+[err_platform_bad_key_base64]
+other = "รูปแบบ Base64 ในคีย์ที่เข้ารหัสของ Grok Bot ไม่ถูกต้อง"
+
+[err_platform_unsupported_key_format]
+other = "ไม่รองรับรูปแบบการเข้ารหัสคีย์ของ Grok Bot (ต้องเป็น DPAPI)"
+
+[err_platform_cred_base64]
+other = "ถอดรหัส Base64 ของข้อมูลรับรองไม่สำเร็จ"
+
+[err_platform_cred_v10]
+other = "ข้อมูลรับรองไม่ตรงกับรูปแบบการเข้ารหัส v10 ที่คาดไว้"
+
+[err_platform_cred_gcm]
+other = "ถอดรหัสข้อมูลรับรองด้วย AES-256-GCM ไม่สำเร็จ"
+
+[err_platform_missing_keyring_reader]
+other = "ไม่มีตัวอ่าน keyring ของระบบ"
+
+[err_platform_keyring_empty]
+other = "keyring ของระบบส่งคืนรหัสผ่านที่ว่างเปล่า"
+
+[err_platform_cred_format]
+other = "ข้อมูลรับรองไม่ตรงกับรูปแบบการเข้ารหัสที่คาดไว้"
+
+[err_platform_cred_length]
+other = "ความยาวข้อความเข้ารหัสของข้อมูลรับรองไม่ถูกต้อง"
+
+[err_platform_cred_cbc_utf8]
+other = "ผลลัพธ์ข้อมูลรับรองที่ถอดรหัสด้วย AES-128-CBC ไม่ถูกต้อง"
+
+[err_platform_cred_cbc]
+other = "ถอดรหัสข้อมูลรับรองด้วย AES-128-CBC ไม่สำเร็จ"
+
+[err_platform_keyring_timeout]
+other = "หมดเวลาขณะอ่านรหัสผ่านการเข้ารหัส Grok Bot จาก {{.Source}}"
+
+[err_platform_keyring_missing_tool]
+other = "ไม่พบ {{.Tool}} จึงไม่สามารถอ่านรหัสผ่านการเข้ารหัส Grok Bot จาก {{.Source}}"
+
+[err_platform_keyring_read]
+other = "อ่านรหัสผ่านการเข้ารหัส Grok Bot จาก {{.Source}} ไม่สำเร็จ โปรดตรวจสอบว่าได้ลงชื่อเข้าใช้ Grok Bot และปลดล็อก keyring แล้ว"
+
+[err_platform_keyring_not_found]
+other = "ไม่พบรหัสผ่านการเข้ารหัส Grok Bot ใน {{.Source}}"
+
+[asar_meeting_join_consent_notice]
+other = "โปรดตรวจสอบกับผู้เข้าร่วมทุกครั้งก่อนเพิ่ม Bot เข้าการประชุม ผู้เข้าร่วมจะเห็นได้ว่า Bot กำลังถอดความ"
+
+[asar_card_title_meeting]
+other = "แจ้งผู้เข้าร่วมก่อน"
+
+[asar_approval_sensitive_action]
+other = "การดำเนินการที่ละเอียดอ่อน"
+
+[asar_mcp_desc_with_server]
+other = "{{.Description}} ผ่าน {{.ServerDisplayName}}"
+
+[asar_mcp_server_tool_dest]
+other = "ใช้เครื่องมือ {{.ToolName}} ของ {{.ServerDisplayName}} สำหรับ {{.DestinationHint}}"
+
+[asar_mcp_server_tool]
+other = "ใช้เครื่องมือ {{.ToolName}} ของ {{.ServerDisplayName}}"
+
+[asar_mcp_tool_dest]
+other = "ใช้เครื่องมือ {{.ToolName}} ของบริการที่เชื่อมต่อไว้สำหรับ {{.DestinationHint}}"
+
+[asar_mcp_tool]
+other = "ใช้เครื่องมือ {{.ToolName}} ของบริการที่เชื่อมต่อไว้"
+
+[asar_mcp_server]
+other = "ใช้ {{.ServerDisplayName}}"
+
+[asar_mcp_default]
+other = "ใช้บริการที่เชื่อมต่อไว้"
+
+[asar_shell_host_desc_wd]
+other = "{{.Description}} บนคอมพิวเตอร์ในเครื่องของคุณจาก {{.WorkingDirectory}}"
+
+[asar_shell_host_desc]
+other = "{{.Description}} บนคอมพิวเตอร์ในเครื่องของคุณ"
+
+[asar_shell_host_wd]
+other = "รันคำสั่งบนคอมพิวเตอร์ของคุณจาก {{.WorkingDirectory}}"
+
+[asar_shell_host]
+other = "รันคำสั่งบนคอมพิวเตอร์ของคุณ"
+
+[asar_shell_box_desc_wd]
+other = "{{.Description}} บนคอมพิวเตอร์ของ Grok Bot จาก {{.WorkingDirectory}}"
+
+[asar_shell_box_desc]
+other = "{{.Description}} บนคอมพิวเตอร์ของ Grok Bot"
+
+[asar_shell_box_wd]
+other = "รันคำสั่งบนคอมพิวเตอร์ของ Grok Bot จาก {{.WorkingDirectory}}"
+
+[asar_shell_box]
+other = "รันคำสั่งบนคอมพิวเตอร์ของ Grok Bot"
+
+[asar_phone_call]
+other = "โทรศัพท์ไปยัง {{.Destination}}"
+
+[asar_phone_call_context]
+other = "แชร์บริบทกับสายของคุณ"
+
+[asar_meeting_schedule]
+other = "ตั้งเวลา {{.Meeting}}"
+
+[asar_meeting_join]
+other = "เข้าร่วม {{.Meeting}}"
+
+[asar_meeting_instruction]
+other = "บันทึกคำสั่งสำหรับการประชุม {{.Meeting}}: “{{.Instruction}}”"
+
+[asar_approval_needed]
+other = "ต้องอนุมัติ: {{.Resolved}}"
+
+[asar_approval_claim_email]
+other = "ต้องได้รับการอนุมัติเพื่อจอง {{.Address}}"
+
+[asar_card_cookie_origin]
+other = "Bot ต้องการใช้บัญชีที่คุณลงชื่อเข้าใช้อยู่แล้ว"
+
+[asar_card_connector_grant]
+other = "อนุญาต {{.Connector}} สำหรับตานี้"
+
+[asar_card_virtual_card]
+other = "อนุมัติบัตรสำหรับ {{.MerchantName}}"
+
+[asar_card_publish_proposal]
+other = "เผยแพร่ {{.Slug}} หรือไม่"
+
+[asar_card_x_money]
+other = "อนุมัติในแอป X"
+
+[asar_card_wallet_shop]
+other = "อนุมัติใน Shop"
+
+[asar_card_credential_request_default]
+other = "คำขอเข้าถึง 1Password"

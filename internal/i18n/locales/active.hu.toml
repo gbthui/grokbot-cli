@@ -1,0 +1,976 @@
+[list_separator]
+other = ", "
+
+[help_usage]
+other = '''grokbot — a helyi Grok Bot asztali munkamenetet újrahasznosító CLI-kliens
+
+Használat
+  grokbot whoami
+  grokbot config [init [--force] | path]
+  grokbot box
+  grokbot agents
+  grokbot create <név> [leírás]
+  grokbot delete --agent <név-vagy-id>
+  grokbot send [--agent <név-vagy-id>] [--from <küldő-bot> [--to <címzett-bot>]] [--attach <fájlútvonal>]... [--reply-to <bejegyzés-id> [--quote <idézet>]] [--wait] [--timeout <másodperc>] [<üzenet>]
+  grokbot agent-send --from <küldő-bot> --to <címzett-bot> [--reply-to <bejegyzés-id>] [--wait] [--timeout <másodperc>] <üzenet>
+  grokbot wait [--agent <név-vagy-id>] [--nonce <nonce>] [--timeout <másodperc>]
+  grokbot tail [--agent <név-vagy-id>] [--limit <darab>]
+  grokbot stop [--agent <név-vagy-id>]
+  grokbot pending [--agent <név-vagy-id>]
+  grokbot reply [--agent <név-vagy-id>] [--entry <bejegyzés-id>] [--wait] [--timeout <másodperc>] <opció-vagy-szöveg>
+  grokbot allow [--agent <név-vagy-id>] [--entry <bejegyzés-id>] [--always] [--wait] [--timeout <másodperc>]
+  grokbot deny [--agent <név-vagy-id>] [--entry <bejegyzés-id>] [--wait] [--timeout <másodperc>]
+  grokbot health
+  grokbot call [--backend] <parancs> [--body <JSON>] [--unsafe]
+
+Globális opciók
+  --config <útvonal>   TOML konfigurációs fájl útvonala (alapértelmezett: ~/.grokbot/config.toml vagy GROKBOT_CONFIG)
+  --proxy <proxy>      Proxy felülbírálása ehhez a parancshoz (http://127.0.0.1:10808, socks5://127.0.0.1:10808, direct, system, env, auto)
+  --lang <nyelv>       Megjelenítési nyelv beállítása (pl. en, zh-CN, ja, auto; GROKBOT_LANG vagy config.toml is használható)
+  --debug              Hibakeresési naplók írása stderr-re (GROKBOT_DEBUG is; --json vagy GROKBOT_LOG_FORMAT=json esetén JSONL)
+  --log-level <szint>  Naplózási szint beállítása (silent, warn, debug; GROKBOT_LOG_LEVEL vagy config.toml is használható)
+  --json               Kimenet JSON formátumban
+
+Megjegyzések
+  A hitelesítő adatok a bejelentkezett helyi Grok Bot alkalmazásból származnak; a hozzáférési tokenek soha nem kerülnek kiírásra.
+  Az agents és a create támogatja a list és new aliasokat.
+  A * jellel jelölt munkamenet az asztali alkalmazásban utoljára kiválasztott bot; másik botot a --agent (vagy -a) kapcsolóval adhatsz meg.
+  A --wait megvárja az aktuális kör végét (alapértelmezett --timeout 180s); ha függőben lévő opciók vagy jóváhagyási kártyák jelennek meg, hamarabb visszatér és kilistázza őket.
+  Az allow alapértelmezés szerint csak ezt a műveletet hagyja jóvá; a --always véglegesen engedélyezi a hasonló műveleteket; a deny elutasítja a műveletet.
+'''
+
+[template_config]
+other = '''# Grok Bot CLI konfigurációs fájl
+# Alapértelmezett útvonal: ~/.grokbot/config.toml
+# Megadható a --config <útvonal> kapcsolóval vagy a GROKBOT_CONFIG környezeti változóval is
+
+# Grok Bot asztali adatkönyvtár (hagyd üresen az OS alapértelmezéshez: Windows %APPDATA%\Grok Bot, macOS ~/Library/Application Support/Grok Bot, Linux $XDG_CONFIG_HOME/Grok Bot vagy ~/.config/Grok Bot)
+app_data_dir = ""
+
+# Backend Connect RPC végpont URL-je
+backend_url = "https://api2.cursor.sh"
+
+# Megjelenítési nyelv: hagyd üresen vagy állítsd "auto"-ra az OS nyelvének követéséhez (nem támogatott nyelv esetén "en")
+# Felülbírálható a --lang <nyelv> kapcsolóval vagy a GROKBOT_LANG környezeti változóval is
+lang = ""
+
+# Naplózási szint: üresen hagyva release buildekben "warn", debug buildekben "debug"
+# Értékek: "silent" (nincs napló), "warn" (visszalépések, hiányzó tartalom, visszaírási hibák és várakozási időtúllépések/hibák), "debug" (kérések és adatfolyamok részletei)
+# Felülbírálható a --debug, --log-level <szint> kapcsolókkal vagy a GROKBOT_DEBUG / GROKBOT_LOG_LEVEL változókkal (formátum: GROKBOT_LOG_FORMAT=text|json)
+log_level = ""
+
+[proxy]
+# Proxy mód:
+#   "auto"   - Az alábbi url használata, ha meg van adva; egyébként HTTPS_PROXY / ALL_PROXY / HTTP_PROXY, Windows rendszerproxy és gyakori helyi proxyportok ellenőrzése (alapértelmezett)
+#   "fixed"  - Mindig az alábbi url használata (vagy külön backend / gateway felülbírálások)
+#   "system" - Csak a Windows rendszerproxy olvasása (HKCU Internet Settings)
+#   "env"    - Csak a HTTPS_PROXY / ALL_PROXY / HTTP_PROXY / NO_PROXY környezeti változók használata
+#   "direct" - Közvetlen csatlakozás proxy nélkül
+mode = "auto"
+
+# Általános proxy URL; támogatott protokollok: http://, https://, socks5://, socks5h://
+# Példa: "http://127.0.0.1:10808" vagy "socks5://127.0.0.1:10808"
+url = ""
+
+# Opcionális: külön proxy megadása a backendhez és az átjáróhoz (elsőbbséget élvez a mode és url beállításokkal szemben)
+# Elfogad proxy URL-t vagy "direct" / "system" / "env" értéket; hagyd üresen a fenti általános beállítás használatához
+# a backend az api2.cursor.sh címre, a gateway az EnsureSandBox által visszaadott sandbox-átjáróra vonatkozik
+backend = ""
+gateway = ""
+
+# Vesszővel vagy pontosvesszővel elválasztott megkerülési lista (domainek, .utótag, IP-k, CIDR-ek, 127.*, <local>)
+no_proxy = "localhost,127.0.0.1,::1"
+'''
+
+[err_invalid_locale]
+other = "nem támogatott nyelv: {{.Value}} (elvárt: \"auto\" vagy egy ezek közül: {{.Supported}})"
+
+[err_invalid_locale_source]
+other = "érvénytelen {{.Target}} nyelv: {{.Value}} (elvárt: \"auto\" vagy egy ezek közül: {{.Supported}})"
+
+[err_wait_session_uninitialized]
+other = "a várakozási munkamenet nincs inicializálva."
+
+[turn_timeout_notice]
+other = "A várakozás túllépte az időkorlátot (a távoli feladat még fut, nem lett megszakítva); az eddig kapott kimenet:"
+
+[turn_timeout_hint_nonce]
+other = "Futtasd később a grokbot wait --nonce {{.Nonce}} parancsot az eredmények további lekéréséhez."
+
+[turn_timeout_hint_no_nonce]
+other = "Futtasd később a grokbot wait, grokbot pending vagy grokbot tail parancsot az aktuális állapot és eredmények megtekintéséhez."
+
+[turn_needs_you_notice]
+other = "Az aktuális kör szünetel, függőben lévő felhasználói kérések vannak:"
+
+[turn_failure_notice]
+other = "Az aktuális kör sikertelen: {{.Summary}}"
+
+[cmd_config_init_done]
+other = "Alapértelmezett konfigurációs fájl kiírva: {{.Path}}"
+
+[config_state_uncreated]
+other = "nincs létrehozva (alapértelmezés használatban; létrehozás: grokbot config init)"
+
+[config_state_loaded]
+other = "betöltve"
+
+[config_line_config]
+other = "Konfiguráció   {{.Path}} ({{.State}})"
+
+[config_line_data]
+other = "Adatkönyvtár   {{.AppDataDir}}"
+
+[config_line_backend]
+other = "Backend        {{.BackendURL}}"
+
+[config_line_language]
+other = "Nyelv          {{.Locale}}  [{{.Source}}]"
+
+[config_line_log]
+other = "Naplózás       {{.Level}}  [{{.Source}}]"
+
+[config_line_proxy_mode]
+other = "Proxy mód      {{.Mode}}"
+
+[config_line_proxy_backend]
+other = "Backend proxy  {{.Proxy}}  [{{.Source}}]"
+
+[config_line_proxy_gateway]
+other = "Átjáró proxy   {{.Proxy}}  [{{.Source}}]"
+
+[unknown]
+other = "ismeretlen"
+
+[whoami_no_email]
+other = "(nincs e-mail-cím)"
+
+[whoami_line_account]
+other = "Fiók     {{.Email}}"
+
+[whoami_line_team]
+other = "Csapat   {{.TeamID}}"
+
+[whoami_line_expires]
+other = "Lejárat  {{.Expires}}"
+
+[usage_create]
+other = "használat: grokbot create <név> [leírás]"
+
+[cmd_create_done]
+other = "Létrehozva: {{.Name}}  {{.ID}}"
+
+[box_token_missing]
+other = "hiányzik"
+
+[box_token_ready]
+other = "rendelkezésre áll"
+
+[box_line_host]
+other = "Gazdagép  {{.Host}}"
+
+[box_line_state]
+other = "Állapot   {{.State}}"
+
+[box_line_cluster]
+other = "Klaszter  {{.Cluster}}"
+
+[box_line_token]
+other = "Token     {{.Token}}"
+
+[health_ok]
+other = "Átjáró rendben"
+
+[health_unhealthy]
+other = "Átjáró hibás"
+
+[err_agent_send_missing_from]
+other = "meg kell adni a küldő botot a --from <küldő-bot> kapcsolóval."
+
+[err_agent_send_missing_to]
+other = "meg kell adni a címzett botot a --to vagy --agent kapcsolóval."
+
+[err_agent_send_no_attach]
+other = "botok közötti üzenetekhez nem támogatott a melléklet; távolítsd el a --attach kapcsolót."
+
+[err_agent_send_no_quote]
+other = "botok közötti üzenetekhez a --quote nem támogatott."
+
+[err_missing_message_text]
+other = "adj meg egy küldendő üzenetet."
+
+[err_agent_send_refused]
+other = "a backend elutasította a botüzenet kézbesítését: {{.Code}}"
+
+[cmd_agent_send_done]
+other = "Elküldve: {{.From}} -> {{.To}} ({{.Code}})"
+
+[err_delete_missing_target]
+other = "a törléshez cél szükséges: grokbot delete --agent <név-vagy-id>"
+
+[cmd_delete_done]
+other = "Törölve: {{.Name}}"
+
+[cmd_stop_done]
+other = "Leállítva: {{.Name}}"
+
+[cmd_stop_not_running]
+other = "{{.Name}} nem fut"
+
+[err_widget_invalid_option]
+other = "érvénytelen opció; elérhető értékek: {{.Options}}"
+
+[usage_reply]
+other = "használat: grokbot reply <opció-vagy-szöveg>"
+
+[err_reply_submit_failed]
+other = "küldés sikertelen: {{.Reason}}"
+
+[err_reply_not_accepted]
+other = "küldés sikertelen: a szerver nem fogadta el a választ."
+
+[cmd_reply_done]
+other = "Válasz elküldve: {{.Value}}"
+
+[err_card_desktop_only]
+other = "ezt a jóváhagyási kérést a Grok Bot asztali alkalmazásban kell kezelni."
+
+[err_card_missing_request_id]
+other = "ebből a kérésből hiányzik a requestId, így nem küldhető el."
+
+[err_approval_refused]
+other = "a szerver elutasította a jóváhagyási kérést: {{.Reason}}"
+
+[err_approval_not_accepted]
+other = "a szerver nem fogadta el a jóváhagyási kérést."
+
+[cmd_allow_done]
+other = "Engedélyezve: {{.EntryID}} ({{.Resolution}})"
+
+[cmd_deny_done]
+other = "Elutasítva: {{.EntryID}} ({{.Resolution}})"
+
+[err_attach_empty_path]
+other = "adj meg érvényes fájlútvonalat a --attach kapcsolóhoz."
+
+[err_send_empty]
+other = "adj meg üzenetszöveget vagy csatolj fájlt a --attach kapcsolóval."
+
+[err_quote_requires_reply_to]
+other = "a --quote csak a --reply-to kapcsolóval együtt használható."
+
+[err_send_failed_reason]
+other = "az üzenet küldése sikertelen: {{.Reason}}"
+
+[err_send_failed]
+other = "az üzenet küldése sikertelen."
+
+[err_send_unknown_delivery]
+other = "a backend ismeretlen kézbesítési állapotot adott vissza: {{.Delivery}}"
+
+[err_send_rejected_code]
+other = "a szerver elutasította az üzenetet: {{.Code}}"
+
+[err_send_rejected]
+other = "a szerver elutasította az üzenetet."
+
+[err_send_unconfirmed]
+other = "a szerver nem erősítette meg az üzenet kézbesítését."
+
+[cmd_send_done]
+other = "Elküldve ide: {{.Name}}"
+
+[usage_call_backend]
+other = "használat: grokbot call --backend <metódus> [--body <JSON>] [--unsafe]"
+
+[usage_call]
+other = "használat: grokbot call [--backend] <parancs> [--body <JSON>] [--unsafe]"
+
+[err_call_unsafe_backend]
+other = "{{.Name}} backend-metódus módosítja a szerver állapotát vagy érzékeny hitelesítő adatokat olvas; a futtatáshoz add meg a --unsafe kapcsolót."
+
+[err_call_unsafe_gateway]
+other = "{{.Name}} parancs módosítja a gazdagép állapotát vagy a hitelesítő adatokat; a futtatáshoz add meg a --unsafe kapcsolót."
+
+[err_body_invalid_json]
+other = "a --body nem érvényes JSON."
+
+[err_body_must_be_object]
+other = "a --backend hívásokhoz a --body értékének JSON-objektumnak kell lennie."
+
+[err_flag_empty]
+other = "{{.Flag}} nem lehet üres."
+
+[err_canceled]
+other = "művelet megszakítva."
+
+[err_timeout_out_of_range]
+other = "a --timeout kívül esik a megengedett tartományon."
+
+[err_unknown_command]
+other = "ismeretlen parancs: {{.Command}}. Használd a grokbot help parancsot."
+
+[err_flag_invalid_bool]
+other = "érvénytelen érték ({{.Flag}}): {{.Value}} (elvárt: true, false)."
+
+[err_flag_unknown]
+other = "ismeretlen kapcsoló: {{.Flag}}."
+
+[err_flag_missing_value]
+other = "{{.Flag}} kapcsolóhoz érték szükséges."
+
+[err_flag_positive_int]
+other = "a --{{.Flag}} értékének pozitív egész számnak kell lennie."
+
+[err_flag_positive_float]
+other = "a --{{.Flag}} értékének pozitív számnak kell lennie."
+
+[err_home_dir_unknown]
+other = "nem határozható meg a felhasználó saját könyvtára; add meg a konfigurációs fájl útvonalát a --config kapcsolóval."
+
+[err_config_read]
+other = "nem olvasható a konfigurációs fájl ({{.Path}}): {{.Err}}"
+
+[err_config_parse]
+other = "nem sikerült értelmezni a konfigurációs fájlt ({{.Path}}): {{.Err}}"
+
+[err_config_unknown_keys]
+other = "a konfigurációs fájl ({{.Path}}) ismeretlen kulcsokat tartalmaz: {{.Keys}}"
+
+[err_config_lang]
+other = "lang: {{.Err}}"
+
+[err_config_log_level]
+other = "log_level: {{.Err}}"
+
+[err_proxy_flag_invalid]
+other = "érvénytelen --proxy érték: {{.Err}}"
+
+[err_proxy_mode_invalid]
+other = "érvénytelen proxy.mode: {{.Value}} (elvárt: auto, fixed, system, env, direct)"
+
+[err_proxy_url_invalid]
+other = "érvénytelen proxy.url: {{.Err}}"
+
+[err_proxy_fixed_requires_url]
+other = "a \"fixed\" proxy.mode használatához meg kell adni a proxy.url (vagy proxy.backend / proxy.gateway) értéket."
+
+[err_proxy_target_invalid]
+other = "érvénytelen {{.Field}}: {{.Err}}"
+
+[err_config_exists]
+other = "a konfigurációs fájl már létezik: {{.Path}} (felülíráshoz add meg a --force kapcsolót)"
+
+[err_config_mkdir]
+other = "nem sikerült létrehozni a konfigurációs könyvtárat: {{.Err}}"
+
+[err_config_write]
+other = "nem sikerült kiírni a konfigurációs fájlt: {{.Err}}"
+
+[err_log_level_invalid]
+other = "érvénytelen naplózási szint: {{.Value}} (elvárt: silent, warn, debug)"
+
+[err_env_debug_invalid]
+other = "érvénytelen GROKBOT_DEBUG érték: {{.Value}} (elvárt: 0, 1, true, false, json)"
+
+[err_env_log_level]
+other = "érvénytelen GROKBOT_LOG_LEVEL: {{.Err}}"
+
+[err_flag_log_level]
+other = "érvénytelen --log-level: {{.Err}}"
+
+[err_env_log_format_invalid]
+other = "érvénytelen GROKBOT_LOG_FORMAT érték: {{.Value}} (elvárt: text, json)"
+
+[err_proxy_empty]
+other = "a proxy URL üres"
+
+[err_proxy_invalid_format]
+other = "érvénytelen proxy URL formátum"
+
+[err_proxy_unsupported_scheme]
+other = "nem támogatott proxy séma: {{.Scheme}} (támogatott: http, https, socks5, socks5h)"
+
+[err_proxy_missing_host]
+other = "a proxy URL-ből hiányzik a gépnév"
+
+[err_proxy_env_invalid]
+other = "érvénytelen proxy URL ({{.Var}} környezeti változó): {{.Err}}"
+
+[err_proxy_windows_invalid]
+other = "érvénytelen Windows rendszerproxy URL: {{.Err}}"
+
+[err_no_agents_available]
+other = "nincs elérhető bot; hozz létre egyet a grokbot create paranccsal vagy a Grok Bot asztali alkalmazásban."
+
+[err_multiple_agents_no_default]
+other = "több bot is elérhető, és egyik sincs kiválasztva az asztali alkalmazásban; adj meg egyet a --agent <név-vagy-id> kapcsolóval."
+
+[err_ambiguous_agent_id]
+other = "több bot is illeszkedik erre: {{.Query}}; add meg a célt ID alapján."
+
+[err_ambiguous_agent_exact_or_id]
+other = "több bot is illeszkedik erre: {{.Query}}; add meg a teljes nevet vagy az ID-t."
+
+[err_agent_not_found]
+other = "nem található bot ehhez: {{.Query}}. Az elérhető botok listázásához futtasd a grokbot agents parancsot."
+
+[agent_state_running]
+other = "fut"
+
+[agent_state_pending]
+other = "függőben"
+
+[agent_state_idle]
+other = "tétlen"
+
+[agent_badge_group]
+other = "[csoport] "
+
+[agents_empty]
+other = "Nincs elérhető munkamenet."
+
+[agent_unnamed]
+other = "(névtelen)"
+
+[agent_list_row]
+other = "{{.Mark}} {{.Badge}}{{.Name}}\t{{.State}}\tolvasatlan {{.Unread}}\t{{.ID}}"
+
+[card_title_widget]
+other = "Opció kiválasztása"
+
+[card_title_local_tool]
+other = "Helyi eszköz jogosultsága"
+
+[card_title_auto_review]
+other = "Jóváhagyás szükséges"
+
+[card_title_desktop]
+other = "Asztali jóváhagyás"
+
+[card_heading_with_author]
+other = "{{.Index}}. {{.Title}} ({{.Author}})  {{.EntryID}}"
+
+[cards_none]
+other = "Nincsenek függőben lévő kérések."
+
+[err_cards_none]
+other = "nincsenek függőben lévő kérések."
+
+[err_card_not_found]
+other = "{{.EntryID}} bejegyzés nem található."
+
+[err_cards_multiple]
+other = "több függőben lévő kérés van; listázd őket a grokbot pending paranccsal, majd add meg az --entry <id> kapcsolót."
+
+[speaker_bot_pair]
+other = "bot {{.From}} -> {{.To}}"
+
+[speaker_from_bot]
+other = "{{.From}} bottól"
+
+[speaker_to_bot]
+other = "{{.To}} botnak"
+
+[speaker_user]
+other = "Felhasználó"
+
+[attachment_unnamed_file]
+other = "névtelen fájl"
+
+[attachment_line]
+other = "[melléklet] {{.Name}}{{.Dim}}"
+
+[attachment_line_path]
+other = "[melléklet] {{.Name}}{{.Dim}}  {{.Path}}"
+
+[attachment_alt_line]
+other = "Leírás: {{.Alt}}"
+
+[attachment_unnamed_user]
+other = "névtelen melléklet"
+
+[speaker_notice]
+other = "Rendszerértesítés"
+
+[visualization_title]
+other = "[diagram] {{.Title}}"
+
+[visualization_empty]
+other = "[diagram]"
+
+[widget_replied]
+other = "Válasz elküldve: {{.Answer}}"
+
+[tail_empty]
+other = "(nincs megjeleníthető üzenet)"
+
+[turn_no_new_text]
+other = "(nincs új szöveges válasz ebben a körben)"
+
+[err_use_box_too_many_uploads]
+other = "túl sok egyidejű feltöltés; próbáld újra később"
+
+[err_use_box_team_unavailable]
+other = "a csapatkörnyezet nem érhető el"
+
+[err_use_box_computer_unreachable]
+other = "a gazdagép nem érhető el"
+
+[err_use_box_server_write_failed]
+other = "a szerver nem tudta kiírni a mellékletet"
+
+[err_attach_refusal_too_large]
+other = "a fájlméret meghaladja a korlátot"
+
+[err_attach_refusal_agent_full]
+other = "a munkamenet melléklettárhelye megtelt"
+
+[err_attach_refusal_expired]
+other = "a feltöltési munkamenet lejárt"
+
+[err_attach_refusal_incomplete]
+other = "a feltöltött részek hiányosak"
+
+[err_attach_refusal_size_mismatch]
+other = "a feltöltött méret nem egyezik a megadott mérettel"
+
+[err_attach_refusal_not_an_image]
+other = "a fájl nem érvényes kép"
+
+[err_attach_refusal_target_changed]
+other = "a célmunkamenet megváltozott"
+
+[err_attach_refusal_unsupported_type]
+other = "nem támogatott fájltípus"
+
+[err_error_code]
+other = "hibakód: {{.Code}}"
+
+[err_attach_missing_put_url]
+other = "hiányzik az objektumtárhely feltöltési URL-je."
+
+[err_attach_chunks_no_path]
+other = "a backend darabolt feltöltése nem adott vissza mellékletútvonalat."
+
+[err_attach_presign_single]
+other = "nem sikerült lekérni a feltöltési URL-t ({{.File}}): {{.Err}}"
+
+[err_attach_put_failed]
+other = "nem sikerült feltölteni a mellékletet az objektumtárhelyre ({{.File}}): {{.Err}}"
+
+[err_attach_presign_parts]
+other = "nem sikerült lekérni a többrészes feltöltési URL-eket ({{.File}}): {{.Err}}"
+
+[err_attach_refused]
+other = "a backend elutasította a melléklet feltöltését ({{.File}}): {{.Reason}}"
+
+[err_attach_missing_part_url]
+other = "a backend nem adott vissza feltöltési URL-t a {{.Part}}. részhez ({{.File}})."
+
+[err_attach_put_part_failed]
+other = "nem sikerült feltölteni a {{.Part}}. részt az objektumtárhelyre ({{.File}}): {{.Err}}"
+
+[err_attach_stat]
+other = "nem olvasható a mellékletfájl ({{.Path}}) állapota: {{.Err}}"
+
+[err_attach_is_dir]
+other = "a melléklet útvonala nem lehet könyvtár: {{.Path}}"
+
+[err_attach_too_large]
+other = "{{.Path}} mellékletfájl meghaladja a 256 MiB-os méretkorlátot."
+
+[err_attach_invalid_name]
+other = "érvénytelen melléklet-fájlnév: {{.Path}}"
+
+[err_attach_read]
+other = "nem sikerült beolvasni a mellékletfájlt ({{.Path}}): {{.Err}}"
+
+[err_attach_begin]
+other = "nem sikerült elindítani a melléklet feltöltését ({{.File}}): {{.Err}}"
+
+[err_request_refused]
+other = "kérés elutasítva"
+
+[err_attach_chunk_failed]
+other = "nem sikerült feltölteni a mellékletet ({{.File}}): {{.Err}}"
+
+[err_attach_unsupported_mode]
+other = "a backend nem támogatott mellékletfeltöltési módot adott vissza: {{.Mode}}"
+
+[err_attach_403_fallback]
+other = "a melléklet objektumtárhelyre töltése ({{.File}}) HTTP 403 hibát adott, és a backend darabolt feltöltése is sikertelen volt: {{.Err}}"
+
+[err_attach_complete]
+other = "nem sikerült befejezni a melléklet feltöltését ({{.File}}): {{.Err}}"
+
+[err_attach_save_refused]
+other = "a backend elutasította a melléklet mentését ({{.File}}): {{.Reason}}"
+
+[err_attach_missing_alias]
+other = "a backend nem adott vissza mentett útvonalat a melléklethez ({{.File}})."
+
+[err_response_too_large]
+one = "a válasz törzse meghaladja a méretkorlátot ({{.Limit}} bájt)."
+other = "a válasz törzse meghaladja a méretkorlátot ({{.Limit}} bájt)."
+
+[err_server_refused]
+other = "a szerver elutasította a kérést"
+
+[err_colon_prefix]
+other = "{{.Prefix}}: "
+
+[err_request_failed_prefix]
+other = "{{.Target}} kérés sikertelen: "
+
+[err_prefix_read_response]
+other = "{{.Prefix}}: nem sikerült beolvasni a választ: "
+
+[err_read_response_prefix]
+other = "{{.Target}} válaszának beolvasása sikertelen: "
+
+[err_connect_host_prefix]
+other = "nem sikerült csatlakozni a Grok Bot gazdagéphez"
+
+[err_target_failed_detail]
+other = "{{.Target}} sikertelen: {{.Detail}}"
+
+[err_request_failed_simple]
+other = "{{.Target}} kérés sikertelen"
+
+[err_host_connect_detail]
+other = "nem sikerült csatlakozni a Grok Bot gazdagéphez: {{.Detail}}"
+
+[err_missing_gateway_url]
+other = "a backend nem adott vissza Grok Bot átjáró-URL-t."
+
+[box_invalid_host]
+other = "(érvénytelen gazdagép)"
+
+[err_stream_frame_too_large]
+other = "a backend adatfolyam-kerete meghaladja a méretkorlátot."
+
+[err_stream_unsupported_flags]
+other = "a backend adatfolyama nem támogatott keretjelzőket tartalmaz: 0x{{.Flags}}"
+
+[err_stream_decompress]
+other = "nem sikerült kitömöríteni a backend adatfolyam-keretet: {{.Err}}"
+
+[err_stream_decompress_read]
+other = "nem sikerült beolvasni a kitömörített backend adatfolyam-keretet: {{.Err}}"
+
+[err_stream_decompress_verify]
+other = "nem sikerült ellenőrizni a kitömörített backend adatfolyam-keretet: {{.Err}}"
+
+[err_stream_json_parse]
+other = "nem sikerült feldolgozni a JSON-t a backend adatfolyam-keretben: {{.Err}}"
+
+[err_missing_backend_params]
+other = "hiányoznak a backend-kapcsolat paraméterei."
+
+[err_missing_watch_agent_ids]
+other = "hiányoznak a figyelendő célmunkamenet-azonosítók."
+
+[err_connect_prefix]
+other = "{{.Target}} kapcsolódás sikertelen: "
+
+[err_connect_detail]
+other = "{{.Target}} kapcsolódás sikertelen: {{.Detail}}"
+
+[err_stream_stalled]
+other = "a backend eseményfolyama elakadt; újracsatlakozás."
+
+[err_sse_connect_http]
+other = "/events kapcsolódás sikertelen (HTTP {{.Status}}): {{.Detail}}"
+
+[err_sse_event_too_large]
+one = "az átjáró SSE-eseménye meghaladja a méretkorlátot ({{.Limit}} bájt)."
+other = "az átjáró SSE-eseménye meghaladja a méretkorlátot ({{.Limit}} bájt)."
+
+[card_desktop_fallback_detail]
+other = "Ezt a kérést a Grok Bot asztali alkalmazásban kell kezelni."
+
+[turn_failure_default]
+other = "A kör sikertelen."
+
+[err_base64_empty]
+other = "üres tartalom"
+
+[err_base64_decode]
+other = "Base64 dekódolás sikertelen"
+
+[err_no_gateway_or_backend]
+other = "nincs elérhető átjáró- vagy backend-kapcsolat."
+
+[err_delete_no_gateway]
+other = "nem sikerült törölni ({{.Name}}): nem érhető el a sandbox-átjáró a helyi bejegyzés eltávolításához."
+
+[err_delete_gateway_refused]
+other = "nem sikerült törölni ({{.Name}}): az átjáró elutasította a törlési kérést."
+
+[err_delete_failed_err]
+other = "nem sikerült törölni ({{.Name}}): {{.Err}}"
+
+[err_delete_still_present]
+other = "nem sikerült törölni ({{.Name}}): a bot még mindig szerepel a listában."
+
+[err_secrets_plaintext]
+other = "a titkosítatlan hitelesítőadat-formátum beolvasása megtagadva."
+
+[err_secrets_invalid_scope]
+other = "érvénytelen hitelesítőadat-hatókör formátum."
+
+[err_secrets_missing_decryptor]
+other = "hiányzik a helyi hitelesítőadat-visszafejtő."
+
+[err_secrets_unsupported_file_key]
+other = "a hitelesítő adatok nem támogatott fájlkulcshoz vannak kötve."
+
+[err_secrets_missing_encryptor]
+other = "hiányzik a helyi hitelesítőadat-titkosító."
+
+[err_secrets_missing_field]
+other = "hiányzik a titkosított hitelesítőadat-mező"
+
+[err_secrets_unsupported_version]
+other = "nem támogatott Grok Bot helyi hitelesítőadat-verzió."
+
+[err_secrets_parse_accounts]
+other = "nem sikerült feldolgozni a Grok Bot fiókadatokat; jelentkezz be újra az asztali alkalmazásban."
+
+[err_secrets_not_found]
+other = "a Grok Bot bejelentkezési adatai nem találhatók; előbb jelentkezz be az asztali alkalmazásban."
+
+[err_secrets_read]
+other = "nem olvashatók a Grok Bot bejelentkezési adatai: {{.Err}}"
+
+[err_secrets_invalid_format]
+other = "érvénytelen Grok Bot bejelentkezési adat formátum."
+
+[err_secrets_no_active_account]
+other = "nincs bejelentkezett Grok Bot fiók; előbb jelentkezz be az asztali alkalmazásban."
+
+[err_secrets_writeback_missing]
+other = "a helyi hitelesítőadat-fájl már nem létezik; a frissített token visszaírása kihagyva."
+
+[err_secrets_writeback_read]
+other = "nem olvasható a helyi hitelesítőadat-fájl; a frissített token visszaírása kihagyva: {{.Err}}"
+
+[err_secrets_writeback_format]
+other = "érvénytelen a helyi hitelesítőadat-fájl formátuma; a frissített token visszaírása kihagyva."
+
+[err_secrets_writeback_account_removed]
+other = "az aktuális fiók eltávolítva a helyi hitelesítő adatokból; a frissített token visszaírása kihagyva."
+
+[err_secrets_writeback_multi_account]
+other = "a helyi hitelesítő adatok többfiókos formátumra váltottak; a frissített token visszaírása kihagyva."
+
+[err_secrets_missing_path]
+other = "hiányzik a helyi hitelesítőadat-fájl útvonala."
+
+[err_session_missing]
+other = "hiányzik a bejelentkezési munkamenet."
+
+[err_session_expired]
+other = "a munkamenet lejárt; nyisd meg a Grok Bot asztali alkalmazást, és jelentkezz be újra."
+
+[err_session_dpop]
+other = "a frissítő tokent asztali DPoP védi, és lejárt; a munkamenet frissítéséhez nyisd meg a Grok Bot asztali alkalmazást."
+
+[err_session_no_refresh_token]
+other = "a munkamenet nem tartalmaz frissítő tokent; nyisd meg a Grok Bot asztali alkalmazást, és jelentkezz be újra."
+
+[err_refresh_request_prefix]
+other = "a tokenfrissítési kérés sikertelen: "
+
+[err_refresh_read_prefix]
+other = "a tokenfrissítési válasz beolvasása sikertelen: "
+
+[err_refresh_http_failed]
+other = "a munkamenet lejárt, és a tokenfrissítés sikertelen (HTTP {{.Status}}); nyisd meg a Grok Bot asztali alkalmazást, és jelentkezz be újra."
+
+[err_refresh_invalid_response]
+other = "a tokenfrissítés értelmezhetetlen választ adott vissza; nyisd meg a Grok Bot asztali alkalmazást, és jelentkezz be újra."
+
+[err_refresh_revoked]
+other = "a szerver visszavonta a munkamenetet; nyisd meg a Grok Bot asztali alkalmazást, és jelentkezz be újra."
+
+[err_refresh_missing_access]
+other = "a tokenfrissítési válasz nem tartalmazott új hozzáférési tokent; nyisd meg a Grok Bot asztali alkalmazást, és jelentkezz be újra."
+
+[platform_macos_keychain]
+other = "macOS Kulcskarika"
+
+[err_platform_unsupported_appdata]
+other = "a Grok Bot adatkönyvtárának automatikus keresése nem támogatott ezen a platformon; állítsd be az app_data_dir értéket a konfigurációban."
+
+[err_platform_unsupported_secrets]
+other = "a titkosított helyi Grok Bot hitelesítő adatok olvasása nem támogatott ezen a platformon."
+
+[err_platform_dpapi_empty_key]
+other = "a Grok Bot helyi titkosítási kulcsa üres."
+
+[err_platform_dpapi_unprotect]
+other = "az aktuális Windows-felhasználó nem tudja visszafejteni a Grok Bot helyi kulcsát DPAPI segítségével; futtasd ugyanazzal a Windows-fiókkal, amellyel bejelentkeztél a Grok Botba."
+
+[err_platform_key_length]
+other = "váratlan hosszúságú Grok Bot helyi kulcs."
+
+[err_platform_windows_appdata]
+other = "nem található a Grok Bot adatkönyvtár: sem az APPDATA, sem a felhasználó saját könyvtára nincs beállítva."
+
+[err_platform_darwin_appdata]
+other = "nem található a Grok Bot adatkönyvtár: a felhasználó saját könyvtára ismeretlen."
+
+[err_platform_linux_appdata]
+other = "nem található a Grok Bot adatkönyvtár: sem az XDG_CONFIG_HOME, sem a felhasználó saját könyvtára nincs beállítva."
+
+[err_platform_missing_dpapi]
+other = "hiányzik a Windows DPAPI visszafejtő függvény."
+
+[err_platform_read_local_state]
+other = "nem olvasható a Grok Bot Local State fájlja: {{.Err}}"
+
+[err_platform_missing_encrypted_key]
+other = "hiányzik a titkosított kulcs a Grok Bot Local State fájljából."
+
+[err_platform_bad_key_base64]
+other = "érvénytelen Base64 formátum a Grok Bot titkosított kulcsában."
+
+[err_platform_unsupported_key_format]
+other = "nem támogatott Grok Bot kulcstitkosítási formátum (elvárt: DPAPI)."
+
+[err_platform_cred_base64]
+other = "a hitelesítő adatok Base64 dekódolása sikertelen."
+
+[err_platform_cred_v10]
+other = "a hitelesítő adatok nem felelnek meg az elvárt v10 titkosítási formátumnak."
+
+[err_platform_cred_gcm]
+other = "a hitelesítő adatok AES-256-GCM visszafejtése sikertelen."
+
+[err_platform_missing_keyring_reader]
+other = "hiányzik a rendszerkulcstartó-olvasó."
+
+[err_platform_keyring_empty]
+other = "a rendszerkulcstartó üres jelszót adott vissza."
+
+[err_platform_cred_format]
+other = "a hitelesítő adatok nem felelnek meg az elvárt titkosítási formátumnak."
+
+[err_platform_cred_length]
+other = "érvénytelen titkosított hitelesítőadat-hossz."
+
+[err_platform_cred_cbc_utf8]
+other = "érvénytelen AES-128-CBC visszafejtett hitelesítőadat-kimenet."
+
+[err_platform_cred_cbc]
+other = "a hitelesítő adatok AES-128-CBC visszafejtése sikertelen."
+
+[err_platform_keyring_timeout]
+other = "időtúllépés a Grok Bot titkosítási jelszó olvasásakor innen: {{.Source}}."
+
+[err_platform_keyring_missing_tool]
+other = "{{.Tool}} nem található; nem olvasható a Grok Bot titkosítási jelszó innen: {{.Source}}."
+
+[err_platform_keyring_read]
+other = "nem sikerült beolvasni a Grok Bot titkosítási jelszót innen: {{.Source}}; ellenőrizd, hogy be vagy-e jelentkezve a Grok Botba, és fel van-e oldva a kulcstartó."
+
+[err_platform_keyring_not_found]
+other = "a Grok Bot titkosítási jelszó nem található itt: {{.Source}}."
+
+[asar_meeting_join_consent_notice]
+other = "Mindig egyeztess a résztvevőkkel, mielőtt hozzáadod a Botot egy megbeszéléshez. A résztvevők látják, hogy a Bot átiratot készít."
+
+[asar_card_title_meeting]
+other = "Előbb egyeztess a résztvevőkkel"
+
+[asar_approval_sensitive_action]
+other = "Érzékeny művelet"
+
+[asar_mcp_desc_with_server]
+other = "{{.Description}} {{.ServerDisplayName}} használatával"
+
+[asar_mcp_server_tool_dest]
+other = "{{.ServerDisplayName}} {{.ToolName}} eszközének használata {{.DestinationHint}} számára"
+
+[asar_mcp_server_tool]
+other = "{{.ServerDisplayName}} {{.ToolName}} eszközének használata"
+
+[asar_mcp_tool_dest]
+other = "Csatlakoztatott szolgáltatás {{.ToolName}} eszközének használata {{.DestinationHint}} számára"
+
+[asar_mcp_tool]
+other = "Csatlakoztatott szolgáltatás {{.ToolName}} eszközének használata"
+
+[asar_mcp_server]
+other = "{{.ServerDisplayName}} használata"
+
+[asar_mcp_default]
+other = "Csatlakoztatott szolgáltatás használata"
+
+[asar_shell_host_desc_wd]
+other = "{{.Description}} a helyi számítógépeden, ebben a mappában: {{.WorkingDirectory}}"
+
+[asar_shell_host_desc]
+other = "{{.Description}} a helyi számítógépeden"
+
+[asar_shell_host_wd]
+other = "Parancs futtatása a helyi számítógépeden, ebben a mappában: {{.WorkingDirectory}}"
+
+[asar_shell_host]
+other = "Parancs futtatása a helyi számítógépeden"
+
+[asar_shell_box_desc_wd]
+other = "{{.Description}} a Grok Bot számítógépén, ebben a mappában: {{.WorkingDirectory}}"
+
+[asar_shell_box_desc]
+other = "{{.Description}} a Grok Bot számítógépén"
+
+[asar_shell_box_wd]
+other = "Parancs futtatása a Grok Bot számítógépén, ebben a mappában: {{.WorkingDirectory}}"
+
+[asar_shell_box]
+other = "Parancs futtatása a Grok Bot számítógépén"
+
+[asar_phone_call]
+other = "Telefonhívás kezdeményezése a következőnek: {{.Destination}}"
+
+[asar_phone_call_context]
+other = "Kontextus megosztása a hívással"
+
+[asar_meeting_schedule]
+other = "Ütemezés: {{.Meeting}}"
+
+[asar_meeting_join]
+other = "Csatlakozás: {{.Meeting}}"
+
+[asar_meeting_instruction]
+other = "Utasítás mentése a(z) {{.Meeting}} megbeszéléshez: „{{.Instruction}}”"
+
+[asar_approval_needed]
+other = "Jóváhagyás szükséges: {{.Resolved}}"
+
+[asar_approval_claim_email]
+other = "Jóváhagyás szükséges a(z) {{.Address}} lefoglalásához"
+
+[asar_card_cookie_origin]
+other = "A Bot a meglévő bejelentkezési adataidat szeretné használni"
+
+[asar_card_connector_grant]
+other = "{{.Connector}} engedélyezése erre a körre"
+
+[asar_card_virtual_card]
+other = "Kártya jóváhagyása {{.MerchantName}} számára"
+
+[asar_card_publish_proposal]
+other = "Közzéteszed: {{.Slug}}?"
+
+[asar_card_x_money]
+other = "Hagyd jóvá az X alkalmazásban"
+
+[asar_card_wallet_shop]
+other = "Jóváhagyás a Shopban"
+
+[asar_card_credential_request_default]
+other = "1Password-hozzáférési kérés"

@@ -1,0 +1,974 @@
+[list_separator]
+other = "、"
+
+[help_usage]
+other = '''grokbot — 复用本机 Grok Bot 登录会话的命令行客户端
+
+用法
+  grokbot whoami
+  grokbot config [init [--force] | path]
+  grokbot box
+  grokbot agents
+  grokbot create <名称> [描述]
+  grokbot delete --agent <名称或ID>
+  grokbot send [--agent <名称或ID>] [--from <发送方bot> [--to <接收方bot>]] [--attach <文件路径>]... [--reply-to <条目ID> [--quote <引用>]] [--wait] [--timeout <秒>] [<消息>]
+  grokbot agent-send --from <发送方bot> --to <接收方bot> [--reply-to <条目ID>] [--wait] [--timeout <秒>] <消息>
+  grokbot wait [--agent <名称或ID>] [--nonce <nonce>] [--timeout <秒>]
+  grokbot tail [--agent <名称或ID>] [--limit <条数>]
+  grokbot stop [--agent <名称或ID>]
+  grokbot pending [--agent <名称或ID>]
+  grokbot reply [--agent <名称或ID>] [--entry <条目ID>] [--wait] [--timeout <秒>] <选项或文本>
+  grokbot allow [--agent <名称或ID>] [--entry <条目ID>] [--always] [--wait] [--timeout <秒>]
+  grokbot deny [--agent <名称或ID>] [--entry <条目ID>] [--wait] [--timeout <秒>]
+  grokbot health
+  grokbot call [--backend] <命令> [--body <JSON>] [--unsafe]
+
+全局选项
+  --config <路径>      指定 TOML 配置文件（默认 ~/.grokbot/config.toml，也支持 GROKBOT_CONFIG）
+  --proxy <代理>       临时覆盖本次命令的代理设置（如 http://127.0.0.1:10808、socks5://127.0.0.1:10808、direct、system、env、auto）
+  --lang <语言>        设置界面语言（如 en、zh-CN、ja、auto；也支持 GROKBOT_LANG 或 config.toml）
+  --debug              向 stderr 输出调试日志（也支持 GROKBOT_DEBUG；配合 --json 或 GROKBOT_LOG_FORMAT=json 输出 JSONL）
+  --log-level <级别>   设置日志级别（silent、warn、debug；也支持 GROKBOT_LOG_LEVEL 或 config.toml）
+  --json               输出 JSON 格式
+
+说明
+  凭据读取自本机已登录的 Grok Bot，不会输出访问令牌。
+  agents 与 create 分别支持别名 list 与 new。
+  带 * 标记的会话为桌面端上次选中的 bot；可通过 --agent（或 -a）指定目标 bot。
+  --wait 等待当前轮次结束（默认 --timeout 180 秒）；若出现待确认的选项或授权请求，则提前返回并列出待处理项。
+  allow 默认仅允许本次操作，加 --always 可长期允许同类操作；deny 拒绝本次操作。
+'''
+
+[template_config]
+other = '''# Grok Bot CLI 配置文件
+# 默认读取路径: ~/.grokbot/config.toml
+# 也可通过命令行参数 --config <路径> 或环境变量 GROKBOT_CONFIG 指定
+
+# Grok Bot 桌面端数据目录（留空则按系统默认读取：Windows %APPDATA%\Grok Bot、macOS ~/Library/Application Support/Grok Bot、Linux $XDG_CONFIG_HOME/Grok Bot 或 ~/.config/Grok Bot）
+app_data_dir = ""
+
+# 后端 Connect RPC 服务地址
+backend_url = "https://api2.cursor.sh"
+
+# 界面语言：留空或设为 "auto" 时按系统语言自动选择（未匹配时默认英文 "en"）
+# 也可通过命令行 --lang <语言> 或环境变量 GROKBOT_LANG 覆盖
+lang = ""
+
+# 日志级别：留空时 release 构建默认为 "warn"，debug 构建默认为 "debug"
+# 可选值："silent"（不输出日志）、"warn"（仅输出回退、内容缺失、写回失败及等待超时/出错警告）、"debug"（输出请求与事件流详情）
+# 也可通过命令行 --debug、--log-level <级别> 或环境变量 GROKBOT_DEBUG / GROKBOT_LOG_LEVEL 覆盖（日志格式可通过 GROKBOT_LOG_FORMAT 指定 text 或 json）
+log_level = ""
+
+[proxy]
+# 代理模式：
+#   "auto"   - 优先使用下方 url；留空时依次检查环境变量 HTTPS_PROXY / ALL_PROXY / HTTP_PROXY、Windows 系统代理与本机常见代理端口（默认）
+#   "fixed"  - 强制使用下方配置的 url（或 backend / gateway 的单独配置）
+#   "system" - 仅读取 Windows 系统代理（HKCU Internet Settings）
+#   "env"    - 仅使用环境变量 HTTPS_PROXY / ALL_PROXY / HTTP_PROXY / NO_PROXY
+#   "direct" - 强制直连，不使用任何代理
+mode = "auto"
+
+# 通用代理地址，支持 http://、https://、socks5://、socks5h://
+# 例如: "http://127.0.0.1:10808" 或 "socks5://127.0.0.1:10808"
+url = ""
+
+# 可选：分别为后端和网关指定代理（优先级高于 mode 和 url）
+# 可填代理 URL，或 "direct" / "system" / "env"；留空则使用上面的通用配置
+# backend 对应 api2.cursor.sh，gateway 对应 EnsureSandBox 返回的沙盒网关
+backend = ""
+gateway = ""
+
+# 绕过代理的目标列表（逗号或分号分隔，支持域名、.后缀、IP、CIDR、127.*、<local>）
+no_proxy = "localhost,127.0.0.1,::1"
+'''
+
+[err_invalid_locale]
+other = "无效的语言设置 {{.Value}}（可用：auto，或以下语言之一：{{.Supported}}）"
+
+[err_invalid_locale_source]
+other = "{{.Target}} 语言设置无效：{{.Value}}（可用：auto，或以下语言之一：{{.Supported}}）"
+
+[err_wait_session_uninitialized]
+other = "等待会话未初始化。"
+
+[turn_timeout_notice]
+other = "等待超时（远端任务仍在运行，未被中断），当前已收到的内容如下："
+
+[turn_timeout_hint_nonce]
+other = "后续可执行 grokbot wait --nonce {{.Nonce}} 继续获取结果。"
+
+[turn_timeout_hint_no_nonce]
+other = "后续可执行 grokbot wait、grokbot pending 或 grokbot tail 查看最新状态与结果。"
+
+[turn_needs_you_notice]
+other = "当前轮次已暂停，存在待处理的交互请求："
+
+[turn_failure_notice]
+other = "当前轮次执行异常：{{.Summary}}"
+
+[cmd_config_init_done]
+other = "已写入默认配置文件：{{.Path}}"
+
+[config_state_uncreated]
+other = "未创建（使用默认配置，可运行 grokbot config init 生成）"
+
+[config_state_loaded]
+other = "已加载"
+
+[config_line_config]
+other = "配置    {{.Path}}（{{.State}}）"
+
+[config_line_data]
+other = "数据    {{.AppDataDir}}"
+
+[config_line_backend]
+other = "后端    {{.BackendURL}}"
+
+[config_line_language]
+other = "语言    {{.Locale}}  [{{.Source}}]"
+
+[config_line_log]
+other = "日志    {{.Level}}  [{{.Source}}]"
+
+[config_line_proxy_mode]
+other = "模式    {{.Mode}}"
+
+[config_line_proxy_backend]
+other = "后端代理 {{.Proxy}}  [{{.Source}}]"
+
+[config_line_proxy_gateway]
+other = "网关代理 {{.Proxy}}  [{{.Source}}]"
+
+[unknown]
+other = "未知"
+
+[whoami_no_email]
+other = "(无邮箱信息)"
+
+[whoami_line_account]
+other = "账号    {{.Email}}"
+
+[whoami_line_team]
+other = "团队    {{.TeamID}}"
+
+[whoami_line_expires]
+other = "到期    {{.Expires}}"
+
+[usage_create]
+other = "用法：grokbot create <名称> [描述]"
+
+[cmd_create_done]
+other = "已创建 {{.Name}}  {{.ID}}"
+
+[box_token_missing]
+other = "缺失"
+
+[box_token_ready]
+other = "已获取"
+
+[box_line_host]
+other = "主机    {{.Host}}"
+
+[box_line_state]
+other = "状态    {{.State}}"
+
+[box_line_cluster]
+other = "集群    {{.Cluster}}"
+
+[box_line_token]
+other = "令牌    {{.Token}}"
+
+[health_ok]
+other = "网关正常"
+
+[health_unhealthy]
+other = "网关异常"
+
+[err_agent_send_missing_from]
+other = "必须通过 --from <发送方bot> 指定发送方 bot。"
+
+[err_agent_send_missing_to]
+other = "必须通过 --to 或 --agent 指定接收方 bot。"
+
+[err_agent_send_no_attach]
+other = "bot 互发消息不支持发送附件，请移除 --attach 参数。"
+
+[err_agent_send_no_quote]
+other = "bot 互发消息不支持 --quote 引用参数。"
+
+[err_missing_message_text]
+other = "请提供要发送的消息内容。"
+
+[err_agent_send_refused]
+other = "bot 消息发送被后端拒绝：{{.Code}}"
+
+[cmd_agent_send_done]
+other = "已由 {{.From}} 发送至 {{.To}}（{{.Code}}）"
+
+[err_delete_missing_target]
+other = "删除操作必须指定目标：grokbot delete --agent <名称或ID>"
+
+[cmd_delete_done]
+other = "已删除 {{.Name}}"
+
+[cmd_stop_done]
+other = "已停止 {{.Name}}"
+
+[cmd_stop_not_running]
+other = "{{.Name}} 当前未在运行"
+
+[err_widget_invalid_option]
+other = "无效选项，可选值：{{.Options}}"
+
+[usage_reply]
+other = "用法：grokbot reply <选项或文本>"
+
+[err_reply_submit_failed]
+other = "提交失败：{{.Reason}}"
+
+[err_reply_not_accepted]
+other = "提交失败：服务端未接受该回复。"
+
+[cmd_reply_done]
+other = "已回复：{{.Value}}"
+
+[err_card_desktop_only]
+other = "该确认请求需要在 Grok Bot 桌面端处理。"
+
+[err_card_missing_request_id]
+other = "该请求缺少 requestId，无法提交。"
+
+[err_approval_refused]
+other = "授权请求被服务端拒绝：{{.Reason}}"
+
+[err_approval_not_accepted]
+other = "授权请求未被服务端接受。"
+
+[cmd_allow_done]
+other = "已允许 {{.EntryID}}（{{.Resolution}}）"
+
+[cmd_deny_done]
+other = "已拒绝 {{.EntryID}}（{{.Resolution}}）"
+
+[err_attach_empty_path]
+other = "请为 --attach 参数指定有效的文件路径。"
+
+[err_send_empty]
+other = "请提供要发送的消息内容，或通过 --attach 指定附件文件。"
+
+[err_quote_requires_reply_to]
+other = "--quote 参数必须配合 --reply-to 使用。"
+
+[err_send_failed_reason]
+other = "消息发送失败：{{.Reason}}"
+
+[err_send_failed]
+other = "消息发送失败。"
+
+[err_send_unknown_delivery]
+other = "后端返回了未知的消息投递状态：{{.Delivery}}"
+
+[err_send_rejected_code]
+other = "消息被服务端拒绝：{{.Code}}"
+
+[err_send_rejected]
+other = "消息被服务端拒绝。"
+
+[err_send_unconfirmed]
+other = "服务端未确认消息投递状态。"
+
+[cmd_send_done]
+other = "已发送至 {{.Name}}"
+
+[usage_call_backend]
+other = "用法：grokbot call --backend <方法> [--body <JSON>] [--unsafe]"
+
+[usage_call]
+other = "用法：grokbot call [--backend] <命令> [--body <JSON>] [--unsafe]"
+
+[err_call_unsafe_backend]
+other = "后端方法 {{.Name}} 会修改服务端状态或读取敏感凭据，确认执行请附加 --unsafe 参数。"
+
+[err_call_unsafe_gateway]
+other = "命令 {{.Name}} 会修改主机状态或凭据，确认执行请附加 --unsafe 参数。"
+
+[err_body_invalid_json]
+other = "--body 参数不是合法的 JSON。"
+
+[err_body_must_be_object]
+other = "--backend 调用的 --body 参数必须是 JSON 对象。"
+
+[err_flag_empty]
+other = "{{.Flag}} 参数不能为空。"
+
+[err_canceled]
+other = "操作已取消。"
+
+[err_timeout_out_of_range]
+other = "--timeout 参数超出允许范围。"
+
+[err_unknown_command]
+other = "未知命令：{{.Command}}。运行 grokbot help 查看用法。"
+
+[err_flag_invalid_bool]
+other = "{{.Flag}} 参数值无效：{{.Value}}（可选：true、false）。"
+
+[err_flag_unknown]
+other = "未知参数：{{.Flag}}。"
+
+[err_flag_missing_value]
+other = "参数 {{.Flag}} 缺少值。"
+
+[err_flag_positive_int]
+other = "--{{.Flag}} 参数必须为正整数。"
+
+[err_flag_positive_float]
+other = "--{{.Flag}} 参数必须为正数。"
+
+[err_home_dir_unknown]
+other = "无法确定用户主目录，请通过 --config 指定配置文件路径。"
+
+[err_config_read]
+other = "无法读取配置文件 {{.Path}}：{{.Err}}"
+
+[err_config_parse]
+other = "配置文件 {{.Path}} 解析失败：{{.Err}}"
+
+[err_config_unknown_keys]
+other = "配置文件 {{.Path}} 包含未知配置项：{{.Keys}}"
+
+[err_config_lang]
+other = "lang {{.Err}}"
+
+[err_config_log_level]
+other = "log_level {{.Err}}"
+
+[err_proxy_flag_invalid]
+other = "--proxy 参数无效：{{.Err}}"
+
+[err_proxy_mode_invalid]
+other = "proxy.mode 无效：{{.Value}}（可选：auto、fixed、system、env、direct）"
+
+[err_proxy_url_invalid]
+other = "proxy.url 无效：{{.Err}}"
+
+[err_proxy_fixed_requires_url]
+other = "proxy.mode 为 \"fixed\" 时，必须配置 proxy.url（或配置 proxy.backend / proxy.gateway）。"
+
+[err_proxy_target_invalid]
+other = "{{.Field}} 无效：{{.Err}}"
+
+[err_config_exists]
+other = "配置文件已存在：{{.Path}}（如需覆盖请加 --force）"
+
+[err_config_mkdir]
+other = "创建配置目录失败：{{.Err}}"
+
+[err_config_write]
+other = "写入配置文件失败：{{.Err}}"
+
+[err_log_level_invalid]
+other = "无效的日志级别 {{.Value}}（可选：silent、warn、debug）"
+
+[err_env_debug_invalid]
+other = "环境变量 GROKBOT_DEBUG 无效：{{.Value}}（可选：0、1、true、false、json）"
+
+[err_env_log_level]
+other = "环境变量 GROKBOT_LOG_LEVEL {{.Err}}"
+
+[err_flag_log_level]
+other = "--log-level {{.Err}}"
+
+[err_env_log_format_invalid]
+other = "环境变量 GROKBOT_LOG_FORMAT 无效：{{.Value}}（可选：text、json）"
+
+[err_proxy_empty]
+other = "代理地址为空"
+
+[err_proxy_invalid_format]
+other = "代理地址格式无效"
+
+[err_proxy_unsupported_scheme]
+other = "不支持的代理协议 {{.Scheme}}（仅支持 http、https、socks5、socks5h）"
+
+[err_proxy_missing_host]
+other = "代理地址缺少主机名"
+
+[err_proxy_env_invalid]
+other = "环境变量 {{.Var}} 代理地址无效：{{.Err}}"
+
+[err_proxy_windows_invalid]
+other = "Windows 系统代理地址无效：{{.Err}}"
+
+[err_no_agents_available]
+other = "当前没有可用的 bot，请先使用 grokbot create 或在 Grok Bot 桌面端创建。"
+
+[err_multiple_agents_no_default]
+other = "当前有多个可用的 bot，且桌面端未选中默认会话，请用 --agent <名称或ID> 指定目标。"
+
+[err_ambiguous_agent_id]
+other = "多个 bot 匹配 {{.Query}}，请通过 ID 指定目标。"
+
+[err_ambiguous_agent_exact_or_id]
+other = "多个 bot 匹配 {{.Query}}，请指定完整名称或 ID。"
+
+[err_agent_not_found]
+other = "未找到匹配的 bot：{{.Query}}。运行 grokbot agents 查看可用列表。"
+
+[agent_state_running]
+other = "运行中"
+
+[agent_state_pending]
+other = "待处理"
+
+[agent_state_idle]
+other = "空闲"
+
+[agent_badge_group]
+other = "[群聊] "
+
+[agents_empty]
+other = "当前没有可用的会话。"
+
+[agent_unnamed]
+other = "(未命名)"
+
+[agent_list_row]
+other = "{{.Mark}} {{.Badge}}{{.Name}}\t{{.State}}\t未读 {{.Unread}}\t{{.ID}}"
+
+[card_title_widget]
+other = "选项确认"
+
+[card_title_local_tool]
+other = "本地工具授权"
+
+[card_title_auto_review]
+other = "执行确认"
+
+[card_title_desktop]
+other = "桌面端确认"
+
+[card_heading_with_author]
+other = "{{.Index}}. {{.Title}}（{{.Author}}）  {{.EntryID}}"
+
+[cards_none]
+other = "当前没有待处理的请求。"
+
+[err_cards_none]
+other = "当前没有待处理的请求。"
+
+[err_card_not_found]
+other = "未找到条目 {{.EntryID}}。"
+
+[err_cards_multiple]
+other = "存在多条待处理请求，请先运行 grokbot pending 查看列表，并通过 --entry 指定条目 ID。"
+
+[speaker_bot_pair]
+other = "bot {{.From}} -> {{.To}}"
+
+[speaker_from_bot]
+other = "来自 bot {{.From}}"
+
+[speaker_to_bot]
+other = "发往 bot {{.To}}"
+
+[speaker_user]
+other = "用户"
+
+[attachment_unnamed_file]
+other = "未命名文件"
+
+[attachment_line]
+other = "[附件] {{.Name}}{{.Dim}}"
+
+[attachment_line_path]
+other = "[附件] {{.Name}}{{.Dim}}  {{.Path}}"
+
+[attachment_alt_line]
+other = "说明：{{.Alt}}"
+
+[attachment_unnamed_user]
+other = "未命名附件"
+
+[speaker_notice]
+other = "系统提示"
+
+[visualization_title]
+other = "[图表] {{.Title}}"
+
+[visualization_empty]
+other = "[图表]"
+
+[widget_replied]
+other = "已回复：{{.Answer}}"
+
+[tail_empty]
+other = "(无可显示的消息)"
+
+[turn_no_new_text]
+other = "(当前轮次无新增文本回复)"
+
+[err_use_box_too_many_uploads]
+other = "当前并发上传数量过多，请稍后重试"
+
+[err_use_box_team_unavailable]
+other = "当前团队环境不可用"
+
+[err_use_box_computer_unreachable]
+other = "主机当前不可达"
+
+[err_use_box_server_write_failed]
+other = "服务端写入附件失败"
+
+[err_attach_refusal_too_large]
+other = "文件大小超出上限"
+
+[err_attach_refusal_agent_full]
+other = "当前会话的附件存储空间已满"
+
+[err_attach_refusal_expired]
+other = "上传会话已过期"
+
+[err_attach_refusal_incomplete]
+other = "分片尚未上传完整"
+
+[err_attach_refusal_size_mismatch]
+other = "文件实际大小与声明大小不一致"
+
+[err_attach_refusal_not_an_image]
+other = "文件内容不是有效的图片"
+
+[err_attach_refusal_target_changed]
+other = "目标会话已变更"
+
+[err_attach_refusal_unsupported_type]
+other = "不支持该文件类型"
+
+[err_error_code]
+other = "错误码 {{.Code}}"
+
+[err_attach_missing_put_url]
+other = "缺少对象存储上传地址。"
+
+[err_attach_chunks_no_path]
+other = "后端分块上传未返回附件路径。"
+
+[err_attach_presign_single]
+other = "获取附件 {{.File}} 上传地址失败：{{.Err}}"
+
+[err_attach_put_failed]
+other = "上传附件 {{.File}} 到对象存储失败：{{.Err}}"
+
+[err_attach_presign_parts]
+other = "获取附件 {{.File}} 分片上传地址失败：{{.Err}}"
+
+[err_attach_refused]
+other = "后端拒绝上传附件 {{.File}}：{{.Reason}}"
+
+[err_attach_missing_part_url]
+other = "后端未返回附件 {{.File}} 第 {{.Part}} 个分片的上传地址。"
+
+[err_attach_put_part_failed]
+other = "上传附件 {{.File}} 第 {{.Part}} 个分片到对象存储失败：{{.Err}}"
+
+[err_attach_stat]
+other = "无法读取附件文件 {{.Path}}：{{.Err}}"
+
+[err_attach_is_dir]
+other = "附件路径不能是目录：{{.Path}}"
+
+[err_attach_too_large]
+other = "附件文件 {{.Path}} 大小超出上限（最大支持 256 MiB）。"
+
+[err_attach_invalid_name]
+other = "无效的附件文件名：{{.Path}}"
+
+[err_attach_read]
+other = "读取附件文件 {{.Path}} 失败：{{.Err}}"
+
+[err_attach_begin]
+other = "请求上传附件 {{.File}} 失败：{{.Err}}"
+
+[err_request_refused]
+other = "请求被拒绝"
+
+[err_attach_chunk_failed]
+other = "上传附件 {{.File}} 失败：{{.Err}}"
+
+[err_attach_unsupported_mode]
+other = "后端返回了不受支持的附件上传方式：{{.Mode}}"
+
+[err_attach_403_fallback]
+other = "对象存储上传附件 {{.File}} 被拒绝（HTTP 403），改用后端分块上传失败：{{.Err}}"
+
+[err_attach_complete]
+other = "完成附件 {{.File}} 上传失败：{{.Err}}"
+
+[err_attach_save_refused]
+other = "后端拒绝保存附件 {{.File}}：{{.Reason}}"
+
+[err_attach_missing_alias]
+other = "后端未返回附件 {{.File}} 的保存路径。"
+
+[err_response_too_large]
+other = "响应内容大小超过上限（{{.Limit}} 字节）。"
+
+[err_server_refused]
+other = "请求被服务端拒绝"
+
+[err_colon_prefix]
+other = "{{.Prefix}}："
+
+[err_request_failed_prefix]
+other = "{{.Target}} 请求失败："
+
+[err_prefix_read_response]
+other = "{{.Prefix}}读取响应失败："
+
+[err_read_response_prefix]
+other = "{{.Target}} 读取响应失败："
+
+[err_connect_host_prefix]
+other = "无法连接 Grok Bot 主机"
+
+[err_target_failed_detail]
+other = "{{.Target}} 失败：{{.Detail}}"
+
+[err_request_failed_simple]
+other = "{{.Target}} 请求失败"
+
+[err_host_connect_detail]
+other = "无法连接 Grok Bot 主机：{{.Detail}}"
+
+[err_missing_gateway_url]
+other = "后端未返回 Grok Bot 网关地址。"
+
+[box_invalid_host]
+other = "(无效地址)"
+
+[err_stream_frame_too_large]
+other = "后端事件流单帧大小超出上限。"
+
+[err_stream_unsupported_flags]
+other = "后端事件流包含不支持的帧标志：0x{{.Flags}}"
+
+[err_stream_decompress]
+other = "后端事件流解压失败：{{.Err}}"
+
+[err_stream_decompress_read]
+other = "后端事件流解压读取失败：{{.Err}}"
+
+[err_stream_decompress_verify]
+other = "后端事件流解压校验失败：{{.Err}}"
+
+[err_stream_json_parse]
+other = "后端事件流数据帧 JSON 解析失败：{{.Err}}"
+
+[err_missing_backend_params]
+other = "缺少后端连接参数。"
+
+[err_missing_watch_agent_ids]
+other = "缺少需要监听的目标会话 ID。"
+
+[err_connect_prefix]
+other = "{{.Target}} 连接失败："
+
+[err_connect_detail]
+other = "{{.Target}} 连接失败：{{.Detail}}"
+
+[err_stream_stalled]
+other = "后端事件流长时间无响应，正在重连。"
+
+[err_sse_connect_http]
+other = "/events 连接失败（HTTP {{.Status}}）：{{.Detail}}"
+
+[err_sse_event_too_large]
+other = "网关事件流单条事件大小超过上限（{{.Limit}} 字节）。"
+
+[card_desktop_fallback_detail]
+other = "需要在 Grok Bot 桌面端处理该请求。"
+
+[turn_failure_default]
+other = "本轮执行出错。"
+
+[err_base64_empty]
+other = "空内容"
+
+[err_base64_decode]
+other = "Base64 解码失败"
+
+[err_no_gateway_or_backend]
+other = "缺少可用的网关或后端连接。"
+
+[err_delete_no_gateway]
+other = "删除 {{.Name}} 失败：无法连接沙盒网关清理本地记录。"
+
+[err_delete_gateway_refused]
+other = "删除 {{.Name}} 失败：网关拒绝了该删除请求。"
+
+[err_delete_failed_err]
+other = "删除 {{.Name}} 失败：{{.Err}}"
+
+[err_delete_still_present]
+other = "删除 {{.Name}} 失败：该 bot 仍在列表中。"
+
+[err_secrets_plaintext]
+other = "拒绝读取未加密的凭据格式。"
+
+[err_secrets_invalid_scope]
+other = "凭据作用域格式无效。"
+
+[err_secrets_missing_decryptor]
+other = "缺少本地凭据解密器。"
+
+[err_secrets_unsupported_file_key]
+other = "凭据绑定了不支持的文件密钥。"
+
+[err_secrets_missing_encryptor]
+other = "缺少本地凭据加密器。"
+
+[err_secrets_missing_field]
+other = "加密凭据字段缺失"
+
+[err_secrets_unsupported_version]
+other = "不支持的 Grok Bot 本地凭据版本。"
+
+[err_secrets_parse_accounts]
+other = "无法解析 Grok Bot 账号数据，请先在桌面端重新登录。"
+
+[err_secrets_not_found]
+other = "未找到 Grok Bot 登录数据，请先在桌面端登录。"
+
+[err_secrets_read]
+other = "无法读取 Grok Bot 登录数据：{{.Err}}"
+
+[err_secrets_invalid_format]
+other = "Grok Bot 登录数据格式异常。"
+
+[err_secrets_no_active_account]
+other = "Grok Bot 当前无已登录账号，请先在桌面端登录。"
+
+[err_secrets_writeback_missing]
+other = "本地凭据文件已不存在，跳过写回刷新后的令牌。"
+
+[err_secrets_writeback_read]
+other = "无法读取本地凭据文件，跳过写回刷新后的令牌：{{.Err}}"
+
+[err_secrets_writeback_format]
+other = "本地凭据文件格式异常，跳过写回刷新后的令牌。"
+
+[err_secrets_writeback_account_removed]
+other = "当前账号已从本地凭据中移除，跳过写回刷新后的令牌。"
+
+[err_secrets_writeback_multi_account]
+other = "本地凭据已切换为多账号格式，跳过写回刷新后的令牌。"
+
+[err_secrets_missing_path]
+other = "缺少本地凭据文件路径。"
+
+[err_session_missing]
+other = "缺少登录会话。"
+
+[err_session_expired]
+other = "登录已过期，请打开 Grok Bot 桌面端重新登录。"
+
+[err_session_dpop]
+other = "登录令牌受桌面端 DPoP 密钥保护且已过期，请打开 Grok Bot 桌面端刷新登录会话。"
+
+[err_session_no_refresh_token]
+other = "登录会话缺少刷新令牌，请打开 Grok Bot 桌面端重新登录。"
+
+[err_refresh_request_prefix]
+other = "刷新令牌请求失败："
+
+[err_refresh_read_prefix]
+other = "读取刷新令牌响应失败："
+
+[err_refresh_http_failed]
+other = "登录已过期，刷新令牌失败（HTTP {{.Status}}），请打开 Grok Bot 桌面端重新登录。"
+
+[err_refresh_invalid_response]
+other = "刷新令牌返回了无法解析的响应，请打开 Grok Bot 桌面端重新登录。"
+
+[err_refresh_revoked]
+other = "登录已被服务端撤销，请打开 Grok Bot 桌面端重新登录。"
+
+[err_refresh_missing_access]
+other = "刷新令牌响应中缺少新的访问令牌，请打开 Grok Bot 桌面端重新登录。"
+
+[platform_macos_keychain]
+other = "macOS 钥匙串"
+
+[err_platform_unsupported_appdata]
+other = "当前平台不支持自动定位 Grok Bot 数据目录，请通过 app_data_dir 配置指定。"
+
+[err_platform_unsupported_secrets]
+other = "当前平台不支持读取 Grok Bot 本地加密凭据。"
+
+[err_platform_dpapi_empty_key]
+other = "Grok Bot 本地加密密钥为空。"
+
+[err_platform_dpapi_unprotect]
+other = "当前 Windows 账户无法通过 DPAPI 解密 Grok Bot 本地密钥，请使用登录 Grok Bot 时的同一 Windows 账户运行。"
+
+[err_platform_key_length]
+other = "Grok Bot 本地密钥长度异常。"
+
+[err_platform_windows_appdata]
+other = "未检测到 APPDATA 环境变量或用户主目录，无法定位 Grok Bot 数据目录。"
+
+[err_platform_darwin_appdata]
+other = "无法确定用户主目录，无法定位 Grok Bot 数据目录。"
+
+[err_platform_linux_appdata]
+other = "未检测到 XDG_CONFIG_HOME 环境变量或用户主目录，无法定位 Grok Bot 数据目录。"
+
+[err_platform_missing_dpapi]
+other = "缺少 Windows DPAPI 解密函数。"
+
+[err_platform_read_local_state]
+other = "无法读取 Grok Bot 的 Local State：{{.Err}}"
+
+[err_platform_missing_encrypted_key]
+other = "Grok Bot 的 Local State 中缺少加密密钥。"
+
+[err_platform_bad_key_base64]
+other = "Grok Bot 的加密密钥 Base64 格式无效。"
+
+[err_platform_unsupported_key_format]
+other = "Grok Bot 使用了不受支持的密钥加密格式（预期为 DPAPI）。"
+
+[err_platform_cred_base64]
+other = "凭据 Base64 解码失败。"
+
+[err_platform_cred_v10]
+other = "凭据不符合预期的 v10 加密格式。"
+
+[err_platform_cred_gcm]
+other = "凭据 AES-256-GCM 解密失败。"
+
+[err_platform_missing_keyring_reader]
+other = "缺少系统密钥存储读取器。"
+
+[err_platform_keyring_empty]
+other = "系统密钥存储返回的加密密码为空。"
+
+[err_platform_cred_format]
+other = "凭据不符合预期的加密格式。"
+
+[err_platform_cred_length]
+other = "凭据密文长度无效。"
+
+[err_platform_cred_cbc_utf8]
+other = "凭据 AES-128-CBC 解密结果无效。"
+
+[err_platform_cred_cbc]
+other = "凭据 AES-128-CBC 解密失败。"
+
+[err_platform_keyring_timeout]
+other = "从 {{.Source}} 读取 Grok Bot 加密密码超时。"
+
+[err_platform_keyring_missing_tool]
+other = "未找到 {{.Tool}}，无法从 {{.Source}} 读取 Grok Bot 加密密码。"
+
+[err_platform_keyring_read]
+other = "无法从 {{.Source}} 读取 Grok Bot 加密密码，请确认当前用户已登录 Grok Bot 并已解锁系统密钥存储。"
+
+[err_platform_keyring_not_found]
+other = "未在 {{.Source}} 中找到 Grok Bot 加密密码。"
+
+[asar_meeting_join_consent_notice]
+other = "将 Bot 添加到会议前，请务必先征得参会者的同意。参会者可以看到 Bot 正在转录。"
+
+[asar_card_title_meeting]
+other = "先征得参会者同意"
+
+[asar_approval_sensitive_action]
+other = "敏感操作"
+
+[asar_mcp_desc_with_server]
+other = "使用 {{.ServerDisplayName}}：{{.Description}}"
+
+[asar_mcp_server_tool_dest]
+other = "使用 {{.ServerDisplayName}} 的 {{.ToolName}} 工具处理 {{.DestinationHint}}"
+
+[asar_mcp_server_tool]
+other = "使用 {{.ServerDisplayName}} 的 {{.ToolName}} 工具"
+
+[asar_mcp_tool_dest]
+other = "使用已连接服务的 {{.ToolName}} 工具处理 {{.DestinationHint}}"
+
+[asar_mcp_tool]
+other = "使用已连接服务的 {{.ToolName}} 工具"
+
+[asar_mcp_server]
+other = "使用 {{.ServerDisplayName}}"
+
+[asar_mcp_default]
+other = "使用已连接的服务"
+
+[asar_shell_host_desc_wd]
+other = "{{.Description}}（在你的本地电脑上执行，工作目录：{{.WorkingDirectory}}）"
+
+[asar_shell_host_desc]
+other = "{{.Description}}（在你的本地电脑上执行）"
+
+[asar_shell_host_wd]
+other = "在你的本地电脑上运行命令（工作目录：{{.WorkingDirectory}}）"
+
+[asar_shell_host]
+other = "在你的本地电脑上运行命令"
+
+[asar_shell_box_desc_wd]
+other = "{{.Description}}（在 Grok Bot 的电脑上执行，工作目录：{{.WorkingDirectory}}）"
+
+[asar_shell_box_desc]
+other = "{{.Description}}（在 Grok Bot 的电脑上执行）"
+
+[asar_shell_box_wd]
+other = "在 Grok Bot 的电脑上运行命令（工作目录：{{.WorkingDirectory}}）"
+
+[asar_shell_box]
+other = "在 Grok Bot 的电脑上运行命令"
+
+[asar_phone_call]
+other = "拨打电话至 {{.Destination}}"
+
+[asar_phone_call_context]
+other = "与你的通话共享上下文"
+
+[asar_meeting_schedule]
+other = "安排 {{.Meeting}}"
+
+[asar_meeting_join]
+other = "加入 {{.Meeting}}"
+
+[asar_meeting_instruction]
+other = "保存会议 {{.Meeting}} 的指令：“{{.Instruction}}”"
+
+[asar_approval_needed]
+other = "需要批准：{{.Resolved}}"
+
+[asar_approval_claim_email]
+other = "认领 {{.Address}} 需要批准"
+
+[asar_card_cookie_origin]
+other = "Bot 想要使用你已有的登录"
+
+[asar_card_connector_grant]
+other = "允许本轮使用 {{.Connector}}"
+
+[asar_card_virtual_card]
+other = "为 {{.MerchantName}} 批准一张卡"
+
+[asar_card_publish_proposal]
+other = "发布 {{.Slug}}？"
+
+[asar_card_x_money]
+other = "请在 X 应用中批准"
+
+[asar_card_wallet_shop]
+other = "在 Shop 中批准"
+
+[asar_card_credential_request_default]
+other = "1Password 访问请求"

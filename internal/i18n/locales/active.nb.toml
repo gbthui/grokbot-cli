@@ -1,0 +1,976 @@
+[list_separator]
+other = ", "
+
+[help_usage]
+other = '''grokbot — CLI-klient som gjenbruker den lokale Grok Bot-skrivebordsøkten
+
+Bruk
+  grokbot whoami
+  grokbot config [init [--force] | path]
+  grokbot box
+  grokbot agents
+  grokbot create <navn> [beskrivelse]
+  grokbot delete --agent <navn-eller-id>
+  grokbot send [--agent <navn-eller-id>] [--from <avsender-bot> [--to <mottaker-bot>]] [--attach <filsti>]... [--reply-to <oppføring-id> [--quote <sitat>]] [--wait] [--timeout <sekunder>] [<melding>]
+  grokbot agent-send --from <avsender-bot> --to <mottaker-bot> [--reply-to <oppføring-id>] [--wait] [--timeout <sekunder>] <melding>
+  grokbot wait [--agent <navn-eller-id>] [--nonce <nonce>] [--timeout <sekunder>]
+  grokbot tail [--agent <navn-eller-id>] [--limit <antall>]
+  grokbot stop [--agent <navn-eller-id>]
+  grokbot pending [--agent <navn-eller-id>]
+  grokbot reply [--agent <navn-eller-id>] [--entry <oppføring-id>] [--wait] [--timeout <sekunder>] <valg-eller-tekst>
+  grokbot allow [--agent <navn-eller-id>] [--entry <oppføring-id>] [--always] [--wait] [--timeout <sekunder>]
+  grokbot deny [--agent <navn-eller-id>] [--entry <oppføring-id>] [--wait] [--timeout <sekunder>]
+  grokbot health
+  grokbot call [--backend] <kommando> [--body <JSON>] [--unsafe]
+
+Globale flagg
+  --config <sti>      Sti til TOML-konfigurasjonsfil (standard ~/.grokbot/config.toml eller GROKBOT_CONFIG)
+  --proxy <proxy>     Overstyr proxy for denne kommandoen (http://127.0.0.1:10808, socks5://127.0.0.1:10808, direct, system, env, auto)
+  --lang <språk>      Velg visningsspråk (f.eks. en, zh-CN, ja, auto; også GROKBOT_LANG eller config.toml)
+  --debug             Skriv feilsøkingslogger til stderr (også GROKBOT_DEBUG; skriver JSONL med --json eller GROKBOT_LOG_FORMAT=json)
+  --log-level <nivå>  Angi loggnivå (silent, warn, debug; også GROKBOT_LOG_LEVEL eller config.toml)
+  --json              Skriv ut i JSON-format
+
+Merknader
+  Tilgangsopplysninger leses fra den påloggede lokale Grok Bot-appen; tilgangstokener skrives aldri ut.
+  agents og create godtar aliasene list og new.
+  Økten merket med * er boten som sist ble valgt i skrivebordsappen; angi en mål-bot med --agent (eller -a).
+  --wait venter til gjeldende runde er ferdig (standard --timeout 180s); hvis det dukker opp ventende valg eller godkjenningskort, returnerer den tidlig og lister dem opp.
+  allow godkjenner som standard bare denne handlingen; send med --always for å tillate lignende handlinger permanent; deny avviser denne handlingen.
+'''
+
+[template_config]
+other = '''# Konfigurasjonsfil for Grok Bot CLI
+# Standardsti: ~/.grokbot/config.toml
+# Kan også angis med --config <sti> eller miljøvariabelen GROKBOT_CONFIG
+
+# Datamappe for Grok Bot-skrivebordsappen (la stå tom for OS-standard: Windows %APPDATA%\Grok Bot, macOS ~/Library/Application Support/Grok Bot, Linux $XDG_CONFIG_HOME/Grok Bot eller ~/.config/Grok Bot)
+app_data_dir = ""
+
+# URL til backendens Connect RPC-endepunkt
+backend_url = "https://api2.cursor.sh"
+
+# Visningsspråk: la stå tomt eller sett til "auto" for å følge OS-språket (faller tilbake til "en" hvis det ikke støttes)
+# Kan også overstyres med --lang <språk> eller miljøvariabelen GROKBOT_LANG
+lang = ""
+
+# Loggnivå: tomt felt bruker "warn" i release-bygg og "debug" i debug-bygg
+# Verdier: "silent" (ingen logger), "warn" (reserveløsninger, manglende innhold, tilbakeskrivingsfeil og wait-tidsavbrudd/feil), "debug" (detaljer om forespørsler og strømmer)
+# Kan også overstyres med --debug, --log-level <nivå> eller GROKBOT_DEBUG / GROKBOT_LOG_LEVEL (angi format med GROKBOT_LOG_FORMAT=text|json)
+log_level = ""
+
+[proxy]
+# Proxymodus:
+#   "auto"   - Bruk url nedenfor hvis den er angitt; sjekk ellers HTTPS_PROXY / ALL_PROXY / HTTP_PROXY, Windows-systemproxy og vanlige lokale proxy-porter (standard)
+#   "fixed"  - Bruk alltid url nedenfor (eller egne overstyringer for backend / gateway)
+#   "system" - Les bare Windows-systemproxy (HKCU Internet Settings)
+#   "env"    - Bruk bare miljøvariablene HTTPS_PROXY / ALL_PROXY / HTTP_PROXY / NO_PROXY
+#   "direct" - Koble til direkte uten proxy
+mode = "auto"
+
+# Generell proxy-URL; støtter http://, https://, socks5://, socks5h://
+# Eksempel: "http://127.0.0.1:10808" eller "socks5://127.0.0.1:10808"
+url = ""
+
+# Valgfritt: angi separate proxyer for backend og gateway (overstyrer mode og url)
+# Godtar en proxy-URL eller "direct" / "system" / "env"; la stå tom for å bruke de generelle innstillingene ovenfor
+# backend går til api2.cursor.sh; gateway går til sandbox-gatewayen returnert av EnsureSandBox
+backend = ""
+gateway = ""
+
+# Komma- eller semikolonseparert liste over unntak (domener, .suffiks, IP-er, CIDR-er, 127.*, <local>)
+no_proxy = "localhost,127.0.0.1,::1"
+'''
+
+[err_invalid_locale]
+other = "ikke-støttet språk {{.Value}} (forventet \"auto\" eller ett av: {{.Supported}})"
+
+[err_invalid_locale_source]
+other = "ugyldig {{.Target}}-språk {{.Value}} (forventet \"auto\" eller ett av: {{.Supported}})"
+
+[err_wait_session_uninitialized]
+other = "venteøkt er ikke initialisert."
+
+[turn_timeout_notice]
+other = "Venting utløpt på tid (ekstern oppgave kjører fortsatt og ble ikke avbrutt); utdata mottatt hittil:"
+
+[turn_timeout_hint_nonce]
+other = "Kjør grokbot wait --nonce {{.Nonce}} senere for å fortsette å hente resultater."
+
+[turn_timeout_hint_no_nonce]
+other = "Kjør grokbot wait, grokbot pending eller grokbot tail senere for å sjekke nyeste status og resultater."
+
+[turn_needs_you_notice]
+other = "Gjeldende runde er satt på pause med ventende brukerforespørsler:"
+
+[turn_failure_notice]
+other = "Gjeldende runde mislyktes: {{.Summary}}"
+
+[cmd_config_init_done]
+other = "Skrev standard konfigurasjonsfil: {{.Path}}"
+
+[config_state_uncreated]
+other = "ikke opprettet (bruker standardverdier; kjør grokbot config init for å opprette)"
+
+[config_state_loaded]
+other = "lastet"
+
+[config_line_config]
+other = "Konfigurasjon  {{.Path}} ({{.State}})"
+
+[config_line_data]
+other = "Data           {{.AppDataDir}}"
+
+[config_line_backend]
+other = "Backend        {{.BackendURL}}"
+
+[config_line_language]
+other = "Språk          {{.Locale}}  [{{.Source}}]"
+
+[config_line_log]
+other = "Logg           {{.Level}}  [{{.Source}}]"
+
+[config_line_proxy_mode]
+other = "Proxymodus     {{.Mode}}"
+
+[config_line_proxy_backend]
+other = "Backend-proxy  {{.Proxy}}  [{{.Source}}]"
+
+[config_line_proxy_gateway]
+other = "Gateway-proxy  {{.Proxy}}  [{{.Source}}]"
+
+[unknown]
+other = "ukjent"
+
+[whoami_no_email]
+other = "(ingen e-post)"
+
+[whoami_line_account]
+other = "Konto    {{.Email}}"
+
+[whoami_line_team]
+other = "Team     {{.TeamID}}"
+
+[whoami_line_expires]
+other = "Utløper  {{.Expires}}"
+
+[usage_create]
+other = "bruk: grokbot create <navn> [beskrivelse]"
+
+[cmd_create_done]
+other = "Opprettet {{.Name}}  {{.ID}}"
+
+[box_token_missing]
+other = "mangler"
+
+[box_token_ready]
+other = "til stede"
+
+[box_line_host]
+other = "Vert      {{.Host}}"
+
+[box_line_state]
+other = "Tilstand  {{.State}}"
+
+[box_line_cluster]
+other = "Cluster   {{.Cluster}}"
+
+[box_line_token]
+other = "Token     {{.Token}}"
+
+[health_ok]
+other = "Gateway frisk"
+
+[health_unhealthy]
+other = "Gateway feilet"
+
+[err_agent_send_missing_from]
+other = "må angi avsender-bot med --from <avsender-bot>."
+
+[err_agent_send_missing_to]
+other = "må angi mottaker-bot med --to eller --agent."
+
+[err_agent_send_no_attach]
+other = "vedlegg støttes ikke for meldinger mellom boter; fjern --attach."
+
+[err_agent_send_no_quote]
+other = "--quote støttes ikke for meldinger mellom boter."
+
+[err_missing_message_text]
+other = "oppgi en melding som skal sendes."
+
+[err_agent_send_refused]
+other = "levering av botmelding avvist av backend: {{.Code}}"
+
+[cmd_agent_send_done]
+other = "Sendt fra {{.From}} til {{.To}} ({{.Code}})"
+
+[err_delete_missing_target]
+other = "delete krever et mål: grokbot delete --agent <navn-eller-id>"
+
+[cmd_delete_done]
+other = "Slettet {{.Name}}"
+
+[cmd_stop_done]
+other = "Stoppet {{.Name}}"
+
+[cmd_stop_not_running]
+other = "{{.Name}} kjører ikke"
+
+[err_widget_invalid_option]
+other = "ugyldig valg; tilgjengelige verdier: {{.Options}}"
+
+[usage_reply]
+other = "bruk: grokbot reply <valg-eller-tekst>"
+
+[err_reply_submit_failed]
+other = "innsending mislyktes: {{.Reason}}"
+
+[err_reply_not_accepted]
+other = "innsending mislyktes: serveren godtok ikke svaret."
+
+[cmd_reply_done]
+other = "Svarte: {{.Value}}"
+
+[err_card_desktop_only]
+other = "denne godkjenningsforespørselen må håndteres i Grok Bot-skrivebordsappen."
+
+[err_card_missing_request_id]
+other = "denne forespørselen mangler requestId og kan ikke sendes inn."
+
+[err_approval_refused]
+other = "godkjenningsforespørsel avvist av serveren: {{.Reason}}"
+
+[err_approval_not_accepted]
+other = "godkjenningsforespørsel ble ikke godtatt av serveren."
+
+[cmd_allow_done]
+other = "Tillot {{.EntryID}} ({{.Resolution}})"
+
+[cmd_deny_done]
+other = "Avviste {{.EntryID}} ({{.Resolution}})"
+
+[err_attach_empty_path]
+other = "angi en gyldig filsti for --attach."
+
+[err_send_empty]
+other = "oppgi meldingstekst eller angi et vedlegg med --attach."
+
+[err_quote_requires_reply_to]
+other = "--quote må brukes sammen med --reply-to."
+
+[err_send_failed_reason]
+other = "kunne ikke sende melding: {{.Reason}}"
+
+[err_send_failed]
+other = "kunne ikke sende melding."
+
+[err_send_unknown_delivery]
+other = "backend returnerte en ukjent leveringsstatus: {{.Delivery}}"
+
+[err_send_rejected_code]
+other = "melding avvist av serveren: {{.Code}}"
+
+[err_send_rejected]
+other = "melding avvist av serveren."
+
+[err_send_unconfirmed]
+other = "serveren bekreftet ikke levering av meldingen."
+
+[cmd_send_done]
+other = "Sendt til {{.Name}}"
+
+[usage_call_backend]
+other = "bruk: grokbot call --backend <metode> [--body <JSON>] [--unsafe]"
+
+[usage_call]
+other = "bruk: grokbot call [--backend] <kommando> [--body <JSON>] [--unsafe]"
+
+[err_call_unsafe_backend]
+other = "backend-metoden {{.Name}} endrer servertilstand eller leser sensitive opplysninger; send med --unsafe for å kjøre."
+
+[err_call_unsafe_gateway]
+other = "kommandoen {{.Name}} endrer vertstilstand eller tilgangsopplysninger; send med --unsafe for å kjøre."
+
+[err_body_invalid_json]
+other = "--body er ikke gyldig JSON."
+
+[err_body_must_be_object]
+other = "--body for --backend-kall må være et JSON-objekt."
+
+[err_flag_empty]
+other = "{{.Flag}} kan ikke være tom."
+
+[err_canceled]
+other = "operasjon avbrutt."
+
+[err_timeout_out_of_range]
+other = "--timeout er utenfor gyldig område."
+
+[err_unknown_command]
+other = "ukjent kommando: {{.Command}}. Kjør grokbot help for bruk."
+
+[err_flag_invalid_bool]
+other = "ugyldig verdi for {{.Flag}}: {{.Value}} (forventet: true, false)."
+
+[err_flag_unknown]
+other = "ukjent flagg: {{.Flag}}."
+
+[err_flag_missing_value]
+other = "flagget {{.Flag}} krever en verdi."
+
+[err_flag_positive_int]
+other = "--{{.Flag}} må være et positivt heltall."
+
+[err_flag_positive_float]
+other = "--{{.Flag}} må være et positivt tall."
+
+[err_home_dir_unknown]
+other = "kan ikke fastslå brukerens hjemmemappe; angi en konfigurasjonsfilsti med --config."
+
+[err_config_read]
+other = "kan ikke lese konfigurasjonsfilen {{.Path}}: {{.Err}}"
+
+[err_config_parse]
+other = "kunne ikke tolke konfigurasjonsfilen {{.Path}}: {{.Err}}"
+
+[err_config_unknown_keys]
+other = "konfigurasjonsfilen {{.Path}} inneholder ukjente nøkler: {{.Keys}}"
+
+[err_config_lang]
+other = "lang: {{.Err}}"
+
+[err_config_log_level]
+other = "log_level: {{.Err}}"
+
+[err_proxy_flag_invalid]
+other = "ugyldig --proxy-verdi: {{.Err}}"
+
+[err_proxy_mode_invalid]
+other = "ugyldig proxy.mode: {{.Value}} (forventet: auto, fixed, system, env, direct)"
+
+[err_proxy_url_invalid]
+other = "ugyldig proxy.url: {{.Err}}"
+
+[err_proxy_fixed_requires_url]
+other = "proxy.mode \"fixed\" krever proxy.url (eller proxy.backend / proxy.gateway)."
+
+[err_proxy_target_invalid]
+other = "ugyldig {{.Field}}: {{.Err}}"
+
+[err_config_exists]
+other = "konfigurasjonsfilen finnes allerede: {{.Path}} (send med --force for å overskrive)"
+
+[err_config_mkdir]
+other = "kunne ikke opprette konfigurasjonsmappe: {{.Err}}"
+
+[err_config_write]
+other = "kunne ikke skrive konfigurasjonsfil: {{.Err}}"
+
+[err_log_level_invalid]
+other = "ugyldig loggnivå {{.Value}} (forventet: silent, warn, debug)"
+
+[err_env_debug_invalid]
+other = "ugyldig GROKBOT_DEBUG-verdi: {{.Value}} (forventet: 0, 1, true, false, json)"
+
+[err_env_log_level]
+other = "ugyldig GROKBOT_LOG_LEVEL: {{.Err}}"
+
+[err_flag_log_level]
+other = "ugyldig --log-level: {{.Err}}"
+
+[err_env_log_format_invalid]
+other = "ugyldig GROKBOT_LOG_FORMAT-verdi: {{.Value}} (forventet: text, json)"
+
+[err_proxy_empty]
+other = "proxy-URL er tom"
+
+[err_proxy_invalid_format]
+other = "ugyldig proxy-URL-format"
+
+[err_proxy_unsupported_scheme]
+other = "ikke-støttet proxyskjema {{.Scheme}} (støttet: http, https, socks5, socks5h)"
+
+[err_proxy_missing_host]
+other = "proxy-URL mangler vertsnavn"
+
+[err_proxy_env_invalid]
+other = "ugyldig proxy-URL i miljøvariabelen {{.Var}}: {{.Err}}"
+
+[err_proxy_windows_invalid]
+other = "ugyldig Windows-systemproxy-URL: {{.Err}}"
+
+[err_no_agents_available]
+other = "ingen boter tilgjengelige; opprett en med grokbot create eller i Grok Bot-skrivebordsappen."
+
+[err_multiple_agents_no_default]
+other = "flere boter er tilgjengelige og ingen er valgt i skrivebordsappen; angi en med --agent <navn-eller-id>."
+
+[err_ambiguous_agent_id]
+other = "flere boter samsvarer med {{.Query}}; angi mål med ID."
+
+[err_ambiguous_agent_exact_or_id]
+other = "flere boter samsvarer med {{.Query}}; angi fullt navn eller ID."
+
+[err_agent_not_found]
+other = "fant ingen bot som samsvarer med {{.Query}}. Kjør grokbot agents for å liste tilgjengelige boter."
+
+[agent_state_running]
+other = "kjører"
+
+[agent_state_pending]
+other = "venter"
+
+[agent_state_idle]
+other = "inaktiv"
+
+[agent_badge_group]
+other = "[gruppe] "
+
+[agents_empty]
+other = "Ingen økter tilgjengelige."
+
+[agent_unnamed]
+other = "(uten navn)"
+
+[agent_list_row]
+other = "{{.Mark}} {{.Badge}}{{.Name}}\t{{.State}}\tuleste {{.Unread}}\t{{.ID}}"
+
+[card_title_widget]
+other = "Velg alternativ"
+
+[card_title_local_tool]
+other = "Tillatelse for lokalt verktøy"
+
+[card_title_auto_review]
+other = "Godkjenning kreves"
+
+[card_title_desktop]
+other = "Godkjenning på skrivebordet"
+
+[card_heading_with_author]
+other = "{{.Index}}. {{.Title}} ({{.Author}})  {{.EntryID}}"
+
+[cards_none]
+other = "Ingen ventende forespørsler."
+
+[err_cards_none]
+other = "ingen ventende forespørsler."
+
+[err_card_not_found]
+other = "oppføring {{.EntryID}} ble ikke funnet."
+
+[err_cards_multiple]
+other = "flere ventende forespørsler finnes; kjør grokbot pending for å liste dem og angi --entry <id>."
+
+[speaker_bot_pair]
+other = "bot {{.From}} -> {{.To}}"
+
+[speaker_from_bot]
+other = "fra bot {{.From}}"
+
+[speaker_to_bot]
+other = "til bot {{.To}}"
+
+[speaker_user]
+other = "Bruker"
+
+[attachment_unnamed_file]
+other = "navnløs fil"
+
+[attachment_line]
+other = "[vedlegg] {{.Name}}{{.Dim}}"
+
+[attachment_line_path]
+other = "[vedlegg] {{.Name}}{{.Dim}}  {{.Path}}"
+
+[attachment_alt_line]
+other = "Alt: {{.Alt}}"
+
+[attachment_unnamed_user]
+other = "navnløst vedlegg"
+
+[speaker_notice]
+other = "Systemvarsel"
+
+[visualization_title]
+other = "[diagram] {{.Title}}"
+
+[visualization_empty]
+other = "[diagram]"
+
+[widget_replied]
+other = "Svart: {{.Answer}}"
+
+[tail_empty]
+other = "(ingen meldinger å vise)"
+
+[turn_no_new_text]
+other = "(ingen nye tekstsvar i denne runden)"
+
+[err_use_box_too_many_uploads]
+other = "for mange samtidige opplastinger; prøv igjen senere"
+
+[err_use_box_team_unavailable]
+other = "teammiljø er utilgjengelig"
+
+[err_use_box_computer_unreachable]
+other = "vert kan ikke nås"
+
+[err_use_box_server_write_failed]
+other = "serveren kunne ikke skrive vedlegget"
+
+[err_attach_refusal_too_large]
+other = "filstørrelsen overskrider grensen"
+
+[err_attach_refusal_agent_full]
+other = "lagringsplass for vedlegg er full for denne økten"
+
+[err_attach_refusal_expired]
+other = "opplastingsøkten er utløpt"
+
+[err_attach_refusal_incomplete]
+other = "opplastingsdeler er ufullstendige"
+
+[err_attach_refusal_size_mismatch]
+other = "opplastet størrelse samsvarer ikke med oppgitt størrelse"
+
+[err_attach_refusal_not_an_image]
+other = "filen er ikke et gyldig bilde"
+
+[err_attach_refusal_target_changed]
+other = "måløkten har blitt endret"
+
+[err_attach_refusal_unsupported_type]
+other = "ikke-støttet filtype"
+
+[err_error_code]
+other = "feilkode {{.Code}}"
+
+[err_attach_missing_put_url]
+other = "mangler opplastings-URL for objektlagring."
+
+[err_attach_chunks_no_path]
+other = "delvis opplasting til backend returnerte ikke en vedleggssti."
+
+[err_attach_presign_single]
+other = "kunne ikke hente opplastings-URL for vedlegg {{.File}}: {{.Err}}"
+
+[err_attach_put_failed]
+other = "kunne ikke laste opp vedlegg {{.File}} til objektlagring: {{.Err}}"
+
+[err_attach_presign_parts]
+other = "kunne ikke hente URL-er for flerdelt opplasting for vedlegg {{.File}}: {{.Err}}"
+
+[err_attach_refused]
+other = "backend avviste opplasting av vedlegg {{.File}}: {{.Reason}}"
+
+[err_attach_missing_part_url]
+other = "backend returnerte ikke opplastings-URL for del {{.Part}} av vedlegg {{.File}}."
+
+[err_attach_put_part_failed]
+other = "kunne ikke laste opp del {{.Part}} av vedlegg {{.File}} til objektlagring: {{.Err}}"
+
+[err_attach_stat]
+other = "kan ikke lese filinformasjon for vedlegg {{.Path}}: {{.Err}}"
+
+[err_attach_is_dir]
+other = "vedleggsstien kan ikke være en mappe: {{.Path}}"
+
+[err_attach_too_large]
+other = "vedleggsfilen {{.Path}} overskrider grensen på 256 MiB."
+
+[err_attach_invalid_name]
+other = "ugyldig filnavn på vedlegg: {{.Path}}"
+
+[err_attach_read]
+other = "kunne ikke lese vedleggsfilen {{.Path}}: {{.Err}}"
+
+[err_attach_begin]
+other = "kunne ikke starte opplasting for vedlegg {{.File}}: {{.Err}}"
+
+[err_request_refused]
+other = "forespørsel avvist"
+
+[err_attach_chunk_failed]
+other = "kunne ikke laste opp vedlegg {{.File}}: {{.Err}}"
+
+[err_attach_unsupported_mode]
+other = "backend returnerte en ikke-støttet opplastingsmodus for vedlegg: {{.Mode}}"
+
+[err_attach_403_fallback]
+other = "opplasting av vedlegg {{.File}} til objektlagring returnerte HTTP 403, og reserveløsningen med delvis backend-opplasting mislyktes: {{.Err}}"
+
+[err_attach_complete]
+other = "kunne ikke fullføre opplasting for vedlegg {{.File}}: {{.Err}}"
+
+[err_attach_save_refused]
+other = "backend avviste å lagre vedlegg {{.File}}: {{.Reason}}"
+
+[err_attach_missing_alias]
+other = "backend returnerte ikke en lagret sti for vedlegg {{.File}}."
+
+[err_response_too_large]
+one = "svartekst overskrider størrelsesgrensen ({{.Limit}} byte)."
+other = "svartekst overskrider størrelsesgrensen ({{.Limit}} bytes)."
+
+[err_server_refused]
+other = "forespørsel avvist av server"
+
+[err_colon_prefix]
+other = "{{.Prefix}}: "
+
+[err_request_failed_prefix]
+other = "{{.Target}}-forespørsel mislyktes: "
+
+[err_prefix_read_response]
+other = "{{.Prefix}}: kunne ikke lese svar: "
+
+[err_read_response_prefix]
+other = "{{.Target}} kunne ikke lese svar: "
+
+[err_connect_host_prefix]
+other = "kan ikke koble til Grok Bot-vert"
+
+[err_target_failed_detail]
+other = "{{.Target}} mislyktes: {{.Detail}}"
+
+[err_request_failed_simple]
+other = "{{.Target}}-forespørsel mislyktes"
+
+[err_host_connect_detail]
+other = "kan ikke koble til Grok Bot-vert: {{.Detail}}"
+
+[err_missing_gateway_url]
+other = "backend returnerte ikke en Grok Bot-gateway-URL."
+
+[box_invalid_host]
+other = "(ugyldig vert)"
+
+[err_stream_frame_too_large]
+other = "ramme i backend-strøm overskrider størrelsesgrensen."
+
+[err_stream_unsupported_flags]
+other = "backend-strøm inneholder ikke-støttede rammeflagg: 0x{{.Flags}}"
+
+[err_stream_decompress]
+other = "kunne ikke pakke ut ramme i backend-strøm: {{.Err}}"
+
+[err_stream_decompress_read]
+other = "kunne ikke lese utpakket ramme i backend-strøm: {{.Err}}"
+
+[err_stream_decompress_verify]
+other = "kunne ikke verifisere utpakket ramme i backend-strøm: {{.Err}}"
+
+[err_stream_json_parse]
+other = "kunne ikke tolke JSON i ramme i backend-strøm: {{.Err}}"
+
+[err_missing_backend_params]
+other = "mangler tilkoblingsparametere for backend."
+
+[err_missing_watch_agent_ids]
+other = "mangler måløkt-ID-er å overvåke."
+
+[err_connect_prefix]
+other = "tilkobling til {{.Target}} mislyktes: "
+
+[err_connect_detail]
+other = "tilkobling til {{.Target}} mislyktes: {{.Detail}}"
+
+[err_stream_stalled]
+other = "backendens hendelsesstrøm har stoppet opp; kobler til på nytt."
+
+[err_sse_connect_http]
+other = "/events-tilkobling mislyktes (HTTP {{.Status}}): {{.Detail}}"
+
+[err_sse_event_too_large]
+one = "gateway SSE-hendelse overskrider størrelsesgrensen ({{.Limit}} byte)."
+other = "gateway SSE-hendelse overskrider størrelsesgrensen ({{.Limit}} bytes)."
+
+[card_desktop_fallback_detail]
+other = "Denne forespørselen må håndteres i Grok Bot-skrivebordsappen."
+
+[turn_failure_default]
+other = "Runden mislyktes."
+
+[err_base64_empty]
+other = "tomt innhold"
+
+[err_base64_decode]
+other = "Base64-dekoding mislyktes"
+
+[err_no_gateway_or_backend]
+other = "ingen tilgjengelig gateway- eller backend-tilkobling."
+
+[err_delete_no_gateway]
+other = "kunne ikke slette {{.Name}}: når ikke sandbox-gatewayen for å fjerne lokal oppføring."
+
+[err_delete_gateway_refused]
+other = "kunne ikke slette {{.Name}}: gatewayen avviste sletteforespørselen."
+
+[err_delete_failed_err]
+other = "kunne ikke slette {{.Name}}: {{.Err}}"
+
+[err_delete_still_present]
+other = "kunne ikke slette {{.Name}}: boten finnes fortsatt i listen."
+
+[err_secrets_plaintext]
+other = "nekter å lese ukryptert format for tilgangsopplysninger."
+
+[err_secrets_invalid_scope]
+other = "ugyldig format på omfang for tilgangsopplysninger."
+
+[err_secrets_missing_decryptor]
+other = "mangler lokal dekrypterer for tilgangsopplysninger."
+
+[err_secrets_unsupported_file_key]
+other = "tilgangsopplysningene er bundet til en ikke-støttet filnøkkel."
+
+[err_secrets_missing_encryptor]
+other = "mangler lokal krypterer for tilgangsopplysninger."
+
+[err_secrets_missing_field]
+other = "kryptert felt med tilgangsopplysninger mangler"
+
+[err_secrets_unsupported_version]
+other = "ikke-støttet versjon av lokale Grok Bot-tilgangsopplysninger."
+
+[err_secrets_parse_accounts]
+other = "kan ikke tolke Grok Bot-kontodata; logg inn på nytt i skrivebordsappen."
+
+[err_secrets_not_found]
+other = "fant ikke Grok Bot-påloggingsdata; logg inn i skrivebordsappen først."
+
+[err_secrets_read]
+other = "kan ikke lese Grok Bot-påloggingsdata: {{.Err}}"
+
+[err_secrets_invalid_format]
+other = "ugyldig format i Grok Bot-påloggingsdata."
+
+[err_secrets_no_active_account]
+other = "ingen pålogget Grok Bot-konto; logg inn i skrivebordsappen først."
+
+[err_secrets_writeback_missing]
+other = "lokal fil med tilgangsopplysninger finnes ikke lenger; hopper over tilbakeskriving av oppdatert token."
+
+[err_secrets_writeback_read]
+other = "kan ikke lese lokal fil med tilgangsopplysninger; hopper over tilbakeskriving av oppdatert token: {{.Err}}"
+
+[err_secrets_writeback_format]
+other = "ugyldig format i lokal fil med tilgangsopplysninger; hopper over tilbakeskriving av oppdatert token."
+
+[err_secrets_writeback_account_removed]
+other = "gjeldende konto ble fjernet fra lokale tilgangsopplysninger; hopper over tilbakeskriving av oppdatert token."
+
+[err_secrets_writeback_multi_account]
+other = "lokale tilgangsopplysninger byttet til flerkontoformat; hopper over tilbakeskriving av oppdatert token."
+
+[err_secrets_missing_path]
+other = "mangler sti til lokal fil med tilgangsopplysninger."
+
+[err_session_missing]
+other = "mangler påloggingsøkt."
+
+[err_session_expired]
+other = "økten er utløpt; åpne Grok Bot-skrivebordsappen og logg inn på nytt."
+
+[err_session_dpop]
+other = "oppdateringstokenet er beskyttet av skrivebords-DPoP og har utløpt; åpne Grok Bot-skrivebordsappen for å oppdatere økten."
+
+[err_session_no_refresh_token]
+other = "økten har ikke oppdateringstoken; åpne Grok Bot-skrivebordsappen og logg inn på nytt."
+
+[err_refresh_request_prefix]
+other = "forespørsel om tokenoppdatering mislyktes: "
+
+[err_refresh_read_prefix]
+other = "kunne ikke lese svar på tokenoppdatering: "
+
+[err_refresh_http_failed]
+other = "økten er utløpt og tokenoppdatering mislyktes (HTTP {{.Status}}); åpne Grok Bot-skrivebordsappen og logg inn på nytt."
+
+[err_refresh_invalid_response]
+other = "tokenoppdatering returnerte et uleselig svar; åpne Grok Bot-skrivebordsappen og logg inn på nytt."
+
+[err_refresh_revoked]
+other = "økten ble tilbakekalt av serveren; åpne Grok Bot-skrivebordsappen og logg inn på nytt."
+
+[err_refresh_missing_access]
+other = "svar på tokenoppdatering inneholdt ikke et nytt tilgangstoken; åpne Grok Bot-skrivebordsappen og logg inn på nytt."
+
+[platform_macos_keychain]
+other = "macOS Nøkkelring"
+
+[err_platform_unsupported_appdata]
+other = "automatisk oppslag av Grok Bot-datamappen støttes ikke på denne plattformen; angi app_data_dir i konfigurasjonen."
+
+[err_platform_unsupported_secrets]
+other = "lesing av krypterte lokale Grok Bot-tilgangsopplysninger støttes ikke på denne plattformen."
+
+[err_platform_dpapi_empty_key]
+other = "lokal krypteringsnøkkel for Grok Bot er tom."
+
+[err_platform_dpapi_unprotect]
+other = "gjeldende Windows-bruker kan ikke dekryptere den lokale Grok Bot-nøkkelen via DPAPI; kjør under den samme Windows-kontoen som brukes til pålogging i Grok Bot."
+
+[err_platform_key_length]
+other = "uventet lengde på lokal Grok Bot-nøkkel."
+
+[err_platform_windows_appdata]
+other = "finner ikke Grok Bot-datamappen: verken APPDATA eller brukerens hjemmemappe er satt."
+
+[err_platform_darwin_appdata]
+other = "finner ikke Grok Bot-datamappen: brukerens hjemmemappe er ukjent."
+
+[err_platform_linux_appdata]
+other = "finner ikke Grok Bot-datamappen: verken XDG_CONFIG_HOME eller brukerens hjemmemappe er satt."
+
+[err_platform_missing_dpapi]
+other = "mangler Windows DPAPI-dekrypteringsfunksjon."
+
+[err_platform_read_local_state]
+other = "kan ikke lese Grok Bot Local State: {{.Err}}"
+
+[err_platform_missing_encrypted_key]
+other = "mangler kryptert nøkkel i Grok Bot Local State."
+
+[err_platform_bad_key_base64]
+other = "ugyldig Base64-format i kryptert Grok Bot-nøkkel."
+
+[err_platform_unsupported_key_format]
+other = "ikke-støttet krypteringsformat for Grok Bot-nøkkel (forventet DPAPI)."
+
+[err_platform_cred_base64]
+other = "kunne ikke Base64-dekode tilgangsopplysninger."
+
+[err_platform_cred_v10]
+other = "tilgangsopplysninger samsvarer ikke med forventet v10-krypteringsformat."
+
+[err_platform_cred_gcm]
+other = "kunne ikke dekryptere tilgangsopplysninger med AES-256-GCM."
+
+[err_platform_missing_keyring_reader]
+other = "mangler leser for systemets nøkkelring."
+
+[err_platform_keyring_empty]
+other = "systemets nøkkelring returnerte et tomt passord."
+
+[err_platform_cred_format]
+other = "tilgangsopplysninger samsvarer ikke med forventet krypteringsformat."
+
+[err_platform_cred_length]
+other = "ugyldig chiffertekstlengde for tilgangsopplysninger."
+
+[err_platform_cred_cbc_utf8]
+other = "ugyldig AES-128-CBC-dekryptert resultat for tilgangsopplysninger."
+
+[err_platform_cred_cbc]
+other = "kunne ikke dekryptere tilgangsopplysninger med AES-128-CBC."
+
+[err_platform_keyring_timeout]
+other = "tidsavbrudd ved lesing av Grok Bot-krypteringspassord fra {{.Source}}."
+
+[err_platform_keyring_missing_tool]
+other = "fant ikke {{.Tool}}; kan ikke lese Grok Bot-krypteringspassord fra {{.Source}}."
+
+[err_platform_keyring_read]
+other = "kunne ikke lese Grok Bot-krypteringspassord fra {{.Source}}; sørg for at du er logget inn i Grok Bot og at nøkkelringen er låst opp."
+
+[err_platform_keyring_not_found]
+other = "fant ikke Grok Bot-krypteringspassord i {{.Source}}."
+
+[asar_meeting_join_consent_notice]
+other = "Sjekk alltid med deltakerne før du legger Boten til i et møte. Deltakerne kan se at Boten transkriberer."
+
+[asar_card_title_meeting]
+other = "Sjekk med deltakerne først"
+
+[asar_approval_sensitive_action]
+other = "Sensitiv handling"
+
+[asar_mcp_desc_with_server]
+other = "{{.Description}} med {{.ServerDisplayName}}"
+
+[asar_mcp_server_tool_dest]
+other = "Bruk verktøyet {{.ToolName}} i {{.ServerDisplayName}} for {{.DestinationHint}}"
+
+[asar_mcp_server_tool]
+other = "Bruk verktøyet {{.ToolName}} i {{.ServerDisplayName}}"
+
+[asar_mcp_tool_dest]
+other = "Bruk verktøyet {{.ToolName}} i en tilkoblet tjeneste for {{.DestinationHint}}"
+
+[asar_mcp_tool]
+other = "Bruk verktøyet {{.ToolName}} i en tilkoblet tjeneste"
+
+[asar_mcp_server]
+other = "Bruk {{.ServerDisplayName}}"
+
+[asar_mcp_default]
+other = "Bruk en tilkoblet tjeneste"
+
+[asar_shell_host_desc_wd]
+other = "{{.Description}} på den lokale datamaskinen din i {{.WorkingDirectory}}"
+
+[asar_shell_host_desc]
+other = "{{.Description}} på den lokale datamaskinen din"
+
+[asar_shell_host_wd]
+other = "Kjør en kommando på den lokale datamaskinen din i {{.WorkingDirectory}}"
+
+[asar_shell_host]
+other = "Kjør en kommando på den lokale datamaskinen din"
+
+[asar_shell_box_desc_wd]
+other = "{{.Description}} på Grok Bots datamaskin i {{.WorkingDirectory}}"
+
+[asar_shell_box_desc]
+other = "{{.Description}} på Grok Bots datamaskin"
+
+[asar_shell_box_wd]
+other = "Kjør en kommando på Grok Bots datamaskin i {{.WorkingDirectory}}"
+
+[asar_shell_box]
+other = "Kjør en kommando på Grok Bots datamaskin"
+
+[asar_phone_call]
+other = "Ring til {{.Destination}}"
+
+[asar_phone_call_context]
+other = "Del kontekst med samtalen din"
+
+[asar_meeting_schedule]
+other = "Planlegg {{.Meeting}}"
+
+[asar_meeting_join]
+other = "Bli med i {{.Meeting}}"
+
+[asar_meeting_instruction]
+other = "Lagre en instruksjon for møtet {{.Meeting}}: “{{.Instruction}}”"
+
+[asar_approval_needed]
+other = "Trenger godkjenning: {{.Resolved}}"
+
+[asar_approval_claim_email]
+other = "Godkjenning kreves for å reservere {{.Address}}"
+
+[asar_card_cookie_origin]
+other = "Boten vil bruke de eksisterende påloggingene dine"
+
+[asar_card_connector_grant]
+other = "Tillat {{.Connector}} for denne runden"
+
+[asar_card_virtual_card]
+other = "Godkjenn et kort for {{.MerchantName}}"
+
+[asar_card_publish_proposal]
+other = "Publiser {{.Slug}}?"
+
+[asar_card_x_money]
+other = "Godkjenn i X-appen"
+
+[asar_card_wallet_shop]
+other = "Godkjenn i Shop"
+
+[asar_card_credential_request_default]
+other = "1Password-tilgangsforespørsel"

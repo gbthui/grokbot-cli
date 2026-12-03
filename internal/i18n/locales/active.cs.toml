@@ -1,0 +1,980 @@
+[list_separator]
+other = ", "
+
+[help_usage]
+other = '''grokbot — CLI klient využívající místní relaci desktopové aplikace Grok Bot
+
+Použití
+  grokbot whoami
+  grokbot config [init [--force] | path]
+  grokbot box
+  grokbot agents
+  grokbot create <název> [popis]
+  grokbot delete --agent <název-nebo-id>
+  grokbot send [--agent <název-nebo-id>] [--from <odesílající-bot> [--to <cílový-bot>]] [--attach <cesta-k-souboru>]... [--reply-to <id-záznamu> [--quote <citace>]] [--wait] [--timeout <sekundy>] [<zpráva>]
+  grokbot agent-send --from <odesílající-bot> --to <cílový-bot> [--reply-to <id-záznamu>] [--wait] [--timeout <sekundy>] <zpráva>
+  grokbot wait [--agent <název-nebo-id>] [--nonce <nonce>] [--timeout <sekundy>]
+  grokbot tail [--agent <název-nebo-id>] [--limit <počet>]
+  grokbot stop [--agent <název-nebo-id>]
+  grokbot pending [--agent <název-nebo-id>]
+  grokbot reply [--agent <název-nebo-id>] [--entry <id-záznamu>] [--wait] [--timeout <sekundy>] <volba-nebo-text>
+  grokbot allow [--agent <název-nebo-id>] [--entry <id-záznamu>] [--always] [--wait] [--timeout <sekundy>]
+  grokbot deny [--agent <název-nebo-id>] [--entry <id-záznamu>] [--wait] [--timeout <sekundy>]
+  grokbot health
+  grokbot call [--backend] <příkaz> [--body <JSON>] [--unsafe]
+
+Globální volby
+  --config <cesta>      Cesta ke konfiguračnímu souboru TOML (výchozí ~/.grokbot/config.toml nebo GROKBOT_CONFIG)
+  --proxy <proxy>       Přepsat proxy pro tento příkaz (http://127.0.0.1:10808, socks5://127.0.0.1:10808, direct, system, env, auto)
+  --lang <jazyk>        Nastavit jazyk zobrazení (např. en, zh-CN, ja, auto; také GROKBOT_LANG nebo config.toml)
+  --debug               Zapisovat ladicí logy na stderr (také GROKBOT_DEBUG; s --json nebo GROKBOT_LOG_FORMAT=json vypisuje JSONL)
+  --log-level <úroveň>  Nastavit úroveň logování (silent, warn, debug; také GROKBOT_LOG_LEVEL nebo config.toml)
+  --json                Výstup ve formátu JSON
+
+Poznámky
+  Přihlašovací údaje se načítají z přihlášené místní aplikace Grok Bot; přístupové tokeny se nikdy nevypisují.
+  agents a create přijímají aliasy list a new.
+  Relace označená * je bot naposledy vybraný v desktopové aplikaci; cílového bota určete pomocí --agent (nebo -a).
+  --wait čeká na dokončení aktuálního tahu (výchozí --timeout 180s); objeví-li se čekající volby nebo karty ke schválení, vrátí se dříve a vypíše je.
+  allow ve výchozím nastavení schvaluje pouze tuto akci; s --always povolí podobné akce trvale; deny tuto akci zamítne.
+'''
+
+[template_config]
+other = '''# Konfigurační soubor Grok Bot CLI
+# Výchozí cesta: ~/.grokbot/config.toml
+# Lze nastavit také parametrem --config <cesta> nebo proměnnou prostředí GROKBOT_CONFIG
+
+# Datový adresář desktopové aplikace Grok Bot (ponechte prázdné pro výchozí cestu OS: Windows %APPDATA%\Grok Bot, macOS ~/Library/Application Support/Grok Bot, Linux $XDG_CONFIG_HOME/Grok Bot nebo ~/.config/Grok Bot)
+app_data_dir = ""
+
+# Adresa koncového bodu Connect RPC backendu
+backend_url = "https://api2.cursor.sh"
+
+# Jazyk zobrazení: ponechte prázdné nebo nastavte na "auto" pro převzetí z OS (při nepodporovaném jazyku použije "en")
+# Lze přepsat také parametrem --lang <jazyk> nebo proměnnou prostředí GROKBOT_LANG
+lang = ""
+
+# Úroveň logování: prázdná hodnota znamená "warn" v release sestaveních a "debug" v debug sestaveních
+# Hodnoty: "silent" (bez logů), "warn" (záložní cesty, chybějící obsah, selhání zápisu a vypršení/chyby čekání), "debug" (podrobnosti požadavků a datových toků)
+# Lze přepsat také pomocí --debug, --log-level <úroveň> nebo GROKBOT_DEBUG / GROKBOT_LOG_LEVEL (formát nastavte přes GROKBOT_LOG_FORMAT=text|json)
+log_level = ""
+
+[proxy]
+# Režim proxy:
+#   "auto"   - Použije url níže, pokud je zadána; jinak zkontroluje HTTPS_PROXY / ALL_PROXY / HTTP_PROXY, systémovou proxy Windows a běžné lokální porty proxy (výchozí)
+#   "fixed"  - Vždy použije url níže (nebo samostatná přepsání backend / gateway)
+#   "system" - Čte pouze systémovou proxy Windows (HKCU Internet Settings)
+#   "env"    - Použije pouze proměnné prostředí HTTPS_PROXY / ALL_PROXY / HTTP_PROXY / NO_PROXY
+#   "direct" - Připojí se přímo bez proxy
+mode = "auto"
+
+# Obecná adresa proxy; podporuje http://, https://, socks5://, socks5h://
+# Příklad: "http://127.0.0.1:10808" nebo "socks5://127.0.0.1:10808"
+url = ""
+
+# Volitelné: samostatné proxy pro backend a bránu (má přednost před mode a url)
+# Přijímá URL proxy nebo "direct" / "system" / "env"; ponechte prázdné pro použití obecného nastavení výše
+# backend míří na api2.cursor.sh; gateway míří na sandboxovou bránu vrácenou z EnsureSandBox
+backend = ""
+gateway = ""
+
+# Seznam výjimek oddělený čárkou nebo středníkem (domény, .přípona, IP, CIDR, 127.*, <local>)
+no_proxy = "localhost,127.0.0.1,::1"
+'''
+
+[err_invalid_locale]
+other = "nepodporovaný jazyk {{.Value}} (očekáváno \"auto\" nebo jedna z hodnot: {{.Supported}})"
+
+[err_invalid_locale_source]
+other = "neplatný jazyk pro {{.Target}}: {{.Value}} (očekáváno \"auto\" nebo jedna z hodnot: {{.Supported}})"
+
+[err_wait_session_uninitialized]
+other = "relace čekání není inicializována."
+
+[turn_timeout_notice]
+other = "Vypršel čas čekání (vzdálená úloha stále běží a nebyla přerušena); dosud přijatý výstup:"
+
+[turn_timeout_hint_nonce]
+other = "Pro pokračování v načítání výsledků spusťte později grokbot wait --nonce {{.Nonce}}."
+
+[turn_timeout_hint_no_nonce]
+other = "Pro kontrolu aktuálního stavu a výsledků spusťte později grokbot wait, grokbot pending nebo grokbot tail."
+
+[turn_needs_you_notice]
+other = "Aktuální tah byl pozastaven, čeká na požadavky uživatele:"
+
+[turn_failure_notice]
+other = "Aktuální tah selhal: {{.Summary}}"
+
+[cmd_config_init_done]
+other = "Zapsán výchozí konfigurační soubor: {{.Path}}"
+
+[config_state_uncreated]
+other = "nevytvořen (používá se výchozí nastavení; vygenerujte pomocí grokbot config init)"
+
+[config_state_loaded]
+other = "načten"
+
+[config_line_config]
+other = "Konfigurace     {{.Path}} ({{.State}})"
+
+[config_line_data]
+other = "Data            {{.AppDataDir}}"
+
+[config_line_backend]
+other = "Backend         {{.BackendURL}}"
+
+[config_line_language]
+other = "Jazyk           {{.Locale}}  [{{.Source}}]"
+
+[config_line_log]
+other = "Log             {{.Level}}  [{{.Source}}]"
+
+[config_line_proxy_mode]
+other = "Režim proxy     {{.Mode}}"
+
+[config_line_proxy_backend]
+other = "Proxy backendu  {{.Proxy}}  [{{.Source}}]"
+
+[config_line_proxy_gateway]
+other = "Proxy brány     {{.Proxy}}  [{{.Source}}]"
+
+[unknown]
+other = "neznámé"
+
+[whoami_no_email]
+other = "(bez e-mailu)"
+
+[whoami_line_account]
+other = "Účet    {{.Email}}"
+
+[whoami_line_team]
+other = "Tým     {{.TeamID}}"
+
+[whoami_line_expires]
+other = "Vyprší  {{.Expires}}"
+
+[usage_create]
+other = "použití: grokbot create <název> [popis]"
+
+[cmd_create_done]
+other = "Vytvořen {{.Name}}  {{.ID}}"
+
+[box_token_missing]
+other = "chybí"
+
+[box_token_ready]
+other = "k dispozici"
+
+[box_line_host]
+other = "Hostitel  {{.Host}}"
+
+[box_line_state]
+other = "Stav      {{.State}}"
+
+[box_line_cluster]
+other = "Cluster   {{.Cluster}}"
+
+[box_line_token]
+other = "Token     {{.Token}}"
+
+[health_ok]
+other = "Brána je v pořádku"
+
+[health_unhealthy]
+other = "Brána není v pořádku"
+
+[err_agent_send_missing_from]
+other = "je nutné určit odesílajícího bota pomocí --from <odesílající-bot>."
+
+[err_agent_send_missing_to]
+other = "je nutné určit cílového bota pomocí --to nebo --agent."
+
+[err_agent_send_no_attach]
+other = "přílohy nejsou u zpráv mezi boty podporovány; odeberte --attach."
+
+[err_agent_send_no_quote]
+other = "--quote není u zpráv mezi boty podporováno."
+
+[err_missing_message_text]
+other = "zadejte text zprávy k odeslání."
+
+[err_agent_send_refused]
+other = "backend odmítl doručení zprávy bota: {{.Code}}"
+
+[cmd_agent_send_done]
+other = "Odesláno od {{.From}} pro {{.To}} ({{.Code}})"
+
+[err_delete_missing_target]
+other = "smazání vyžaduje cíl: grokbot delete --agent <název-nebo-id>"
+
+[cmd_delete_done]
+other = "Smazáno {{.Name}}"
+
+[cmd_stop_done]
+other = "Zastaveno {{.Name}}"
+
+[cmd_stop_not_running]
+other = "{{.Name}} neběží"
+
+[err_widget_invalid_option]
+other = "neplatná volba; dostupné hodnoty: {{.Options}}"
+
+[usage_reply]
+other = "použití: grokbot reply <volba-nebo-text>"
+
+[err_reply_submit_failed]
+other = "odeslání selhalo: {{.Reason}}"
+
+[err_reply_not_accepted]
+other = "odeslání selhalo: server odpověď nepřijal."
+
+[cmd_reply_done]
+other = "Odeslána odpověď: {{.Value}}"
+
+[err_card_desktop_only]
+other = "tento požadavek na schválení je nutné vyřídit v desktopové aplikaci Grok Bot."
+
+[err_card_missing_request_id]
+other = "tomuto požadavku chybí requestId a nelze jej odeslat."
+
+[err_approval_refused]
+other = "server odmítl požadavek na schválení: {{.Reason}}"
+
+[err_approval_not_accepted]
+other = "server požadavek na schválení nepřijal."
+
+[cmd_allow_done]
+other = "Povoleno {{.EntryID}} ({{.Resolution}})"
+
+[cmd_deny_done]
+other = "Zamítnuto {{.EntryID}} ({{.Resolution}})"
+
+[err_attach_empty_path]
+other = "zadejte platnou cestu k souboru pro --attach."
+
+[err_send_empty]
+other = "zadejte text zprávy nebo přiložte soubor pomocí --attach."
+
+[err_quote_requires_reply_to]
+other = "--quote lze použít pouze s --reply-to."
+
+[err_send_failed_reason]
+other = "odeslání zprávy selhalo: {{.Reason}}"
+
+[err_send_failed]
+other = "odeslání zprávy selhalo."
+
+[err_send_unknown_delivery]
+other = "backend vrátil neznámý stav doručení: {{.Delivery}}"
+
+[err_send_rejected_code]
+other = "server zprávu odmítl: {{.Code}}"
+
+[err_send_rejected]
+other = "server zprávu odmítl."
+
+[err_send_unconfirmed]
+other = "server nepotvrdil doručení zprávy."
+
+[cmd_send_done]
+other = "Odesláno pro {{.Name}}"
+
+[usage_call_backend]
+other = "použití: grokbot call --backend <metoda> [--body <JSON>] [--unsafe]"
+
+[usage_call]
+other = "použití: grokbot call [--backend] <příkaz> [--body <JSON>] [--unsafe]"
+
+[err_call_unsafe_backend]
+other = "backendová metoda {{.Name}} mění stav serveru nebo čte citlivé údaje; pro spuštění přidejte --unsafe."
+
+[err_call_unsafe_gateway]
+other = "příkaz {{.Name}} mění stav hostitele nebo přihlašovací údaje; pro spuštění přidejte --unsafe."
+
+[err_body_invalid_json]
+other = "--body není platný JSON."
+
+[err_body_must_be_object]
+other = "--body musí být pro volání --backend objekt JSON."
+
+[err_flag_empty]
+other = "{{.Flag}} nesmí být prázdné."
+
+[err_canceled]
+other = "operace zrušena."
+
+[err_timeout_out_of_range]
+other = "--timeout je mimo povolený rozsah."
+
+[err_unknown_command]
+other = "neznámý příkaz: {{.Command}}. Nápovědu zobrazíte pomocí grokbot help."
+
+[err_flag_invalid_bool]
+other = "neplatná hodnota pro {{.Flag}}: {{.Value}} (očekáváno: true, false)."
+
+[err_flag_unknown]
+other = "neznámý přepínač: {{.Flag}}."
+
+[err_flag_missing_value]
+other = "přepínač {{.Flag}} vyžaduje hodnotu."
+
+[err_flag_positive_int]
+other = "--{{.Flag}} musí být kladné celé číslo."
+
+[err_flag_positive_float]
+other = "--{{.Flag}} musí být kladné číslo."
+
+[err_home_dir_unknown]
+other = "nelze určit domovský adresář uživatele; zadejte cestu ke konfiguraci pomocí --config."
+
+[err_config_read]
+other = "nelze přečíst konfigurační soubor {{.Path}}: {{.Err}}"
+
+[err_config_parse]
+other = "nepodařilo se zpracovat konfigurační soubor {{.Path}}: {{.Err}}"
+
+[err_config_unknown_keys]
+other = "konfigurační soubor {{.Path}} obsahuje neznámé klíče: {{.Keys}}"
+
+[err_config_lang]
+other = "lang: {{.Err}}"
+
+[err_config_log_level]
+other = "log_level: {{.Err}}"
+
+[err_proxy_flag_invalid]
+other = "neplatná hodnota --proxy: {{.Err}}"
+
+[err_proxy_mode_invalid]
+other = "neplatný proxy.mode: {{.Value}} (očekáváno: auto, fixed, system, env, direct)"
+
+[err_proxy_url_invalid]
+other = "neplatná proxy.url: {{.Err}}"
+
+[err_proxy_fixed_requires_url]
+other = "proxy.mode \"fixed\" vyžaduje proxy.url (nebo proxy.backend / proxy.gateway)."
+
+[err_proxy_target_invalid]
+other = "neplatná hodnota {{.Field}}: {{.Err}}"
+
+[err_config_exists]
+other = "konfigurační soubor již existuje: {{.Path}} (pro přepsání použijte --force)"
+
+[err_config_mkdir]
+other = "nepodařilo se vytvořit adresář konfigurace: {{.Err}}"
+
+[err_config_write]
+other = "nepodařilo se zapsat konfigurační soubor: {{.Err}}"
+
+[err_log_level_invalid]
+other = "neplatná úroveň logování {{.Value}} (očekáváno: silent, warn, debug)"
+
+[err_env_debug_invalid]
+other = "neplatná hodnota GROKBOT_DEBUG: {{.Value}} (očekáváno: 0, 1, true, false, json)"
+
+[err_env_log_level]
+other = "neplatná hodnota GROKBOT_LOG_LEVEL: {{.Err}}"
+
+[err_flag_log_level]
+other = "neplatná hodnota --log-level: {{.Err}}"
+
+[err_env_log_format_invalid]
+other = "neplatná hodnota GROKBOT_LOG_FORMAT: {{.Value}} (očekáváno: text, json)"
+
+[err_proxy_empty]
+other = "adresa proxy je prázdná"
+
+[err_proxy_invalid_format]
+other = "neplatný formát adresy proxy"
+
+[err_proxy_unsupported_scheme]
+other = "nepodporované schéma proxy {{.Scheme}} (podporováno: http, https, socks5, socks5h)"
+
+[err_proxy_missing_host]
+other = "adrese proxy chybí název hostitele"
+
+[err_proxy_env_invalid]
+other = "neplatná adresa proxy v proměnné prostředí {{.Var}}: {{.Err}}"
+
+[err_proxy_windows_invalid]
+other = "neplatná adresa systémové proxy Windows: {{.Err}}"
+
+[err_no_agents_available]
+other = "nejsou k dispozici žádní boti; vytvořte bota pomocí grokbot create nebo v desktopové aplikaci Grok Bot."
+
+[err_multiple_agents_no_default]
+other = "k dispozici je více botů a v desktopové aplikaci není žádný vybrán; určete cíl pomocí --agent <název-nebo-id>."
+
+[err_ambiguous_agent_id]
+other = "dotazu {{.Query}} odpovídá více botů; určete cíl pomocí ID."
+
+[err_ambiguous_agent_exact_or_id]
+other = "dotazu {{.Query}} odpovídá více botů; zadejte celý název nebo ID."
+
+[err_agent_not_found]
+other = "nebyl nalezen žádný bot odpovídající {{.Query}}. Dostupné boty zobrazíte pomocí grokbot agents."
+
+[agent_state_running]
+other = "běží"
+
+[agent_state_pending]
+other = "čeká"
+
+[agent_state_idle]
+other = "nečinný"
+
+[agent_badge_group]
+other = "[skupina] "
+
+[agents_empty]
+other = "Nejsou dostupné žádné relace."
+
+[agent_unnamed]
+other = "(bez názvu)"
+
+[agent_list_row]
+other = "{{.Mark}} {{.Badge}}{{.Name}}\t{{.State}}\tnepřečteno {{.Unread}}\t{{.ID}}"
+
+[card_title_widget]
+other = "Výběr možnosti"
+
+[card_title_local_tool]
+other = "Oprávnění místního nástroje"
+
+[card_title_auto_review]
+other = "Vyžadováno schválení"
+
+[card_title_desktop]
+other = "Schválení v desktopové aplikaci"
+
+[card_heading_with_author]
+other = "{{.Index}}. {{.Title}} ({{.Author}})  {{.EntryID}}"
+
+[cards_none]
+other = "Žádné čekající požadavky."
+
+[err_cards_none]
+other = "žádné čekající požadavky."
+
+[err_card_not_found]
+other = "záznam {{.EntryID}} nebyl nalezen."
+
+[err_cards_multiple]
+other = "existuje více čekajících požadavků; vypište je pomocí grokbot pending a určete --entry <id>."
+
+[speaker_bot_pair]
+other = "bot {{.From}} -> {{.To}}"
+
+[speaker_from_bot]
+other = "od bota {{.From}}"
+
+[speaker_to_bot]
+other = "pro bota {{.To}}"
+
+[speaker_user]
+other = "Uživatel"
+
+[attachment_unnamed_file]
+other = "nepojmenovaný soubor"
+
+[attachment_line]
+other = "[příloha] {{.Name}}{{.Dim}}"
+
+[attachment_line_path]
+other = "[příloha] {{.Name}}{{.Dim}}  {{.Path}}"
+
+[attachment_alt_line]
+other = "Popis: {{.Alt}}"
+
+[attachment_unnamed_user]
+other = "nepojmenovaná příloha"
+
+[speaker_notice]
+other = "Systémové oznámení"
+
+[visualization_title]
+other = "[graf] {{.Title}}"
+
+[visualization_empty]
+other = "[graf]"
+
+[widget_replied]
+other = "Odeslána odpověď: {{.Answer}}"
+
+[tail_empty]
+other = "(žádné zprávy k zobrazení)"
+
+[turn_no_new_text]
+other = "(v tomto tahu žádné nové textové odpovědi)"
+
+[err_use_box_too_many_uploads]
+other = "příliš mnoho souběžných nahrávání; zkuste to znovu později"
+
+[err_use_box_team_unavailable]
+other = "týmové prostředí není dostupné"
+
+[err_use_box_computer_unreachable]
+other = "hostitel není dostupný"
+
+[err_use_box_server_write_failed]
+other = "serveru se nepodařilo zapsat přílohu"
+
+[err_attach_refusal_too_large]
+other = "velikost souboru překračuje limit"
+
+[err_attach_refusal_agent_full]
+other = "úložiště příloh pro tuto relaci je plné"
+
+[err_attach_refusal_expired]
+other = "relace nahrávání vypršela"
+
+[err_attach_refusal_incomplete]
+other = "části nahrávání nejsou kompletní"
+
+[err_attach_refusal_size_mismatch]
+other = "nahraná velikost neodpovídá deklarované velikosti"
+
+[err_attach_refusal_not_an_image]
+other = "soubor není platný obrázek"
+
+[err_attach_refusal_target_changed]
+other = "cílová relace se změnila"
+
+[err_attach_refusal_unsupported_type]
+other = "nepodporovaný typ souboru"
+
+[err_error_code]
+other = "kód chyby {{.Code}}"
+
+[err_attach_missing_put_url]
+other = "chybí URL adresa objektového úložiště pro nahrání."
+
+[err_attach_chunks_no_path]
+other = "nahrávání po částech na backend nevrátilo cestu k příloze."
+
+[err_attach_presign_single]
+other = "nepodařilo se získat URL pro nahrání přílohy {{.File}}: {{.Err}}"
+
+[err_attach_put_failed]
+other = "nepodařilo se nahrát přílohu {{.File}} do objektového úložiště: {{.Err}}"
+
+[err_attach_presign_parts]
+other = "nepodařilo se získat URL pro vícedílné nahrání přílohy {{.File}}: {{.Err}}"
+
+[err_attach_refused]
+other = "backend odmítl nahrání přílohy {{.File}}: {{.Reason}}"
+
+[err_attach_missing_part_url]
+other = "backend nevrátil URL pro nahrání části {{.Part}} přílohy {{.File}}."
+
+[err_attach_put_part_failed]
+other = "nepodařilo se nahrát část {{.Part}} přílohy {{.File}} do objektového úložiště: {{.Err}}"
+
+[err_attach_stat]
+other = "nelze zjistit informace o souboru přílohy {{.Path}}: {{.Err}}"
+
+[err_attach_is_dir]
+other = "cesta k příloze nemůže být adresář: {{.Path}}"
+
+[err_attach_too_large]
+other = "soubor přílohy {{.Path}} překračuje limit velikosti 256 MiB."
+
+[err_attach_invalid_name]
+other = "neplatný název souboru přílohy: {{.Path}}"
+
+[err_attach_read]
+other = "nepodařilo se přečíst soubor přílohy {{.Path}}: {{.Err}}"
+
+[err_attach_begin]
+other = "nepodařilo se zahájit nahrávání přílohy {{.File}}: {{.Err}}"
+
+[err_request_refused]
+other = "požadavek odmítnut"
+
+[err_attach_chunk_failed]
+other = "nepodařilo se nahrát přílohu {{.File}}: {{.Err}}"
+
+[err_attach_unsupported_mode]
+other = "backend vrátil nepodporovaný režim nahrávání přílohy: {{.Mode}}"
+
+[err_attach_403_fallback]
+other = "nahrání přílohy {{.File}} do objektového úložiště vrátilo HTTP 403 a záložní nahrání po částech na backend selhalo: {{.Err}}"
+
+[err_attach_complete]
+other = "nepodařilo se dokončit nahrávání přílohy {{.File}}: {{.Err}}"
+
+[err_attach_save_refused]
+other = "backend odmítl uložení přílohy {{.File}}: {{.Reason}}"
+
+[err_attach_missing_alias]
+other = "backend nevrátil uloženou cestu pro přílohu {{.File}}."
+
+[err_response_too_large]
+one = "tělo odpovědi překračuje limit velikosti ({{.Limit}} bajt)."
+few = "tělo odpovědi překračuje limit velikosti ({{.Limit}} bajty)."
+many = "tělo odpovědi překračuje limit velikosti ({{.Limit}} bajtu)."
+other = "tělo odpovědi překračuje limit velikosti ({{.Limit}} bajtů)."
+
+[err_server_refused]
+other = "požadavek odmítnut serverem"
+
+[err_colon_prefix]
+other = "{{.Prefix}}: "
+
+[err_request_failed_prefix]
+other = "požadavek na {{.Target}} selhal: "
+
+[err_prefix_read_response]
+other = "{{.Prefix}}: nepodařilo se přečíst odpověď: "
+
+[err_read_response_prefix]
+other = "nepodařilo se přečíst odpověď od {{.Target}}: "
+
+[err_connect_host_prefix]
+other = "nelze se připojit k hostiteli Grok Bot"
+
+[err_target_failed_detail]
+other = "{{.Target}} selhalo: {{.Detail}}"
+
+[err_request_failed_simple]
+other = "požadavek na {{.Target}} selhal"
+
+[err_host_connect_detail]
+other = "nelze se připojit k hostiteli Grok Bot: {{.Detail}}"
+
+[err_missing_gateway_url]
+other = "backend nevrátil URL brány Grok Bot."
+
+[box_invalid_host]
+other = "(neplatný hostitel)"
+
+[err_stream_frame_too_large]
+other = "rámec datového proudu backendu překračuje limit velikosti."
+
+[err_stream_unsupported_flags]
+other = "datový proud backendu obsahuje nepodporované příznaky rámce: 0x{{.Flags}}"
+
+[err_stream_decompress]
+other = "nepodařilo se dekomprimovat rámec proudu backendu: {{.Err}}"
+
+[err_stream_decompress_read]
+other = "nepodařilo se přečíst dekomprimovaný rámec proudu backendu: {{.Err}}"
+
+[err_stream_decompress_verify]
+other = "nepodařilo se ověřit dekomprimovaný rámec proudu backendu: {{.Err}}"
+
+[err_stream_json_parse]
+other = "nepodařilo se zpracovat JSON v rámci proudu backendu: {{.Err}}"
+
+[err_missing_backend_params]
+other = "chybí parametry připojení k backendu."
+
+[err_missing_watch_agent_ids]
+other = "chybí ID cílových relací ke sledování."
+
+[err_connect_prefix]
+other = "připojení k {{.Target}} selhalo: "
+
+[err_connect_detail]
+other = "připojení k {{.Target}} selhalo: {{.Detail}}"
+
+[err_stream_stalled]
+other = "proud událostí backendu uvázl; probíhá opětovné připojení."
+
+[err_sse_connect_http]
+other = "připojení k /events selhalo (HTTP {{.Status}}): {{.Detail}}"
+
+[err_sse_event_too_large]
+one = "událost SSE brány překračuje limit velikosti ({{.Limit}} bajt)."
+few = "událost SSE brány překračuje limit velikosti ({{.Limit}} bajty)."
+many = "událost SSE brány překračuje limit velikosti ({{.Limit}} bajtu)."
+other = "událost SSE brány překračuje limit velikosti ({{.Limit}} bajtů)."
+
+[card_desktop_fallback_detail]
+other = "Tento požadavek je nutné vyřídit v desktopové aplikaci Grok Bot."
+
+[turn_failure_default]
+other = "Tah selhal."
+
+[err_base64_empty]
+other = "prázdný obsah"
+
+[err_base64_decode]
+other = "dekódování Base64 selhalo"
+
+[err_no_gateway_or_backend]
+other = "není k dispozici připojení k bráně ani k backendu."
+
+[err_delete_no_gateway]
+other = "nepodařilo se smazat {{.Name}}: nelze se spojit se sandboxovou bránou pro odstranění místního záznamu."
+
+[err_delete_gateway_refused]
+other = "nepodařilo se smazat {{.Name}}: brána odmítla požadavek na smazání."
+
+[err_delete_failed_err]
+other = "nepodařilo se smazat {{.Name}}: {{.Err}}"
+
+[err_delete_still_present]
+other = "nepodařilo se smazat {{.Name}}: bot je stále v seznamu."
+
+[err_secrets_plaintext]
+other = "odmítnuto čtení nešifrovaného formátu přihlašovacích údajů."
+
+[err_secrets_invalid_scope]
+other = "neplatný formát rozsahu přihlašovacích údajů."
+
+[err_secrets_missing_decryptor]
+other = "chybí místní dešifrovač přihlašovacích údajů."
+
+[err_secrets_unsupported_file_key]
+other = "přihlašovací údaje jsou navázány na nepodporovaný klíč souboru."
+
+[err_secrets_missing_encryptor]
+other = "chybí místní šifrovač přihlašovacích údajů."
+
+[err_secrets_missing_field]
+other = "chybí šifrované pole přihlašovacích údajů"
+
+[err_secrets_unsupported_version]
+other = "nepodporovaná verze místních přihlašovacích údajů Grok Bot."
+
+[err_secrets_parse_accounts]
+other = "nelze zpracovat data účtu Grok Bot; přihlaste se znovu v desktopové aplikaci."
+
+[err_secrets_not_found]
+other = "přihlašovací údaje Grok Bot nenalezeny; nejprve se přihlaste v desktopové aplikaci."
+
+[err_secrets_read]
+other = "nelze přečíst přihlašovací údaje Grok Bot: {{.Err}}"
+
+[err_secrets_invalid_format]
+other = "neplatný formát přihlašovacích údajů Grok Bot."
+
+[err_secrets_no_active_account]
+other = "žádný přihlášený účet Grok Bot; nejprve se přihlaste v desktopové aplikaci."
+
+[err_secrets_writeback_missing]
+other = "místní soubor přihlašovacích údajů již neexistuje; zápis obnoveného tokenu přeskočen."
+
+[err_secrets_writeback_read]
+other = "nelze přečíst místní soubor přihlašovacích údajů; zápis obnoveného tokenu přeskočen: {{.Err}}"
+
+[err_secrets_writeback_format]
+other = "neplatný formát místního souboru přihlašovacích údajů; zápis obnoveného tokenu přeskočen."
+
+[err_secrets_writeback_account_removed]
+other = "aktuální účet byl z místních přihlašovacích údajů odstraněn; zápis obnoveného tokenu přeskočen."
+
+[err_secrets_writeback_multi_account]
+other = "místní přihlašovací údaje přešly na víceúčtový formát; zápis obnoveného tokenu přeskočen."
+
+[err_secrets_missing_path]
+other = "chybí cesta k místnímu souboru přihlašovacích údajů."
+
+[err_session_missing]
+other = "chybí přihlašovací relace."
+
+[err_session_expired]
+other = "relace vypršela; otevřete desktopovou aplikaci Grok Bot a přihlaste se znovu."
+
+[err_session_dpop]
+other = "obnovovací token je chráněn desktopovým DPoP a vypršel; otevřete desktopovou aplikaci Grok Bot pro obnovení relace."
+
+[err_session_no_refresh_token]
+other = "relace nemá obnovovací token; otevřete desktopovou aplikaci Grok Bot a přihlaste se znovu."
+
+[err_refresh_request_prefix]
+other = "požadavek na obnovení tokenu selhal: "
+
+[err_refresh_read_prefix]
+other = "nepodařilo se přečíst odpověď obnovení tokenu: "
+
+[err_refresh_http_failed]
+other = "relace vypršela a obnovení tokenu selhalo (HTTP {{.Status}}); otevřete desktopovou aplikaci Grok Bot a přihlaste se znovu."
+
+[err_refresh_invalid_response]
+other = "obnovení tokenu vrátilo nečitelnou odpověď; otevřete desktopovou aplikaci Grok Bot a přihlaste se znovu."
+
+[err_refresh_revoked]
+other = "relace byla serverem odvolána; otevřete desktopovou aplikaci Grok Bot a přihlaste se znovu."
+
+[err_refresh_missing_access]
+other = "odpověď obnovení tokenu neobsahovala nový přístupový token; otevřete desktopovou aplikaci Grok Bot a přihlaste se znovu."
+
+[platform_macos_keychain]
+other = "macOS Klíčenka"
+
+[err_platform_unsupported_appdata]
+other = "automatické vyhledání datového adresáře Grok Bot není na této platformě podporováno; nastavte app_data_dir v konfiguraci."
+
+[err_platform_unsupported_secrets]
+other = "čtení šifrovaných místních přihlašovacích údajů Grok Bot není na této platformě podporováno."
+
+[err_platform_dpapi_empty_key]
+other = "místní šifrovací klíč Grok Bot je prázdný."
+
+[err_platform_dpapi_unprotect]
+other = "aktuální uživatel Windows nemůže dešifrovat místní klíč Grok Bot přes DPAPI; spusťte příkaz pod stejným účtem Windows, pod kterým jste přihlášeni do Grok Bot."
+
+[err_platform_key_length]
+other = "neočekávaná délka místního klíče Grok Bot."
+
+[err_platform_windows_appdata]
+other = "nelze najít datový adresář Grok Bot: není nastavena proměnná APPDATA ani domovský adresář uživatele."
+
+[err_platform_darwin_appdata]
+other = "nelze najít datový adresář Grok Bot: domovský adresář uživatele není znám."
+
+[err_platform_linux_appdata]
+other = "nelze najít datový adresář Grok Bot: není nastavena proměnná XDG_CONFIG_HOME ani domovský adresář uživatele."
+
+[err_platform_missing_dpapi]
+other = "chybí dešifrovací funkce Windows DPAPI."
+
+[err_platform_read_local_state]
+other = "nelze přečíst Local State aplikace Grok Bot: {{.Err}}"
+
+[err_platform_missing_encrypted_key]
+other = "v Local State aplikace Grok Bot chybí šifrovaný klíč."
+
+[err_platform_bad_key_base64]
+other = "neplatný formát Base64 v šifrovaném klíči Grok Bot."
+
+[err_platform_unsupported_key_format]
+other = "nepodporovaný formát šifrování klíče Grok Bot (očekáváno DPAPI)."
+
+[err_platform_cred_base64]
+other = "dekódování přihlašovacích údajů z Base64 selhalo."
+
+[err_platform_cred_v10]
+other = "přihlašovací údaje neodpovídají očekávanému šifrovacímu formátu v10."
+
+[err_platform_cred_gcm]
+other = "dešifrování přihlašovacích údajů pomocí AES-256-GCM selhalo."
+
+[err_platform_missing_keyring_reader]
+other = "chybí čtečka systémové klíčenky."
+
+[err_platform_keyring_empty]
+other = "systémová klíčenka vrátila prázdné heslo."
+
+[err_platform_cred_format]
+other = "přihlašovací údaje neodpovídají očekávanému šifrovacímu formátu."
+
+[err_platform_cred_length]
+other = "neplatná délka šifrovaného textu přihlašovacích údajů."
+
+[err_platform_cred_cbc_utf8]
+other = "neplatný dešifrovaný výstup přihlašovacích údajů AES-128-CBC."
+
+[err_platform_cred_cbc]
+other = "dešifrování přihlašovacích údajů pomocí AES-128-CBC selhalo."
+
+[err_platform_keyring_timeout]
+other = "vypršel čas při čtení šifrovacího hesla Grok Bot z {{.Source}}."
+
+[err_platform_keyring_missing_tool]
+other = "nástroj {{.Tool}} nebyl nalezen; nelze přečíst šifrovací heslo Grok Bot z {{.Source}}."
+
+[err_platform_keyring_read]
+other = "nepodařilo se přečíst šifrovací heslo Grok Bot z {{.Source}}; ověřte, že jste přihlášeni do Grok Bot a klíčenka je odemčená."
+
+[err_platform_keyring_not_found]
+other = "šifrovací heslo Grok Bot nebylo v {{.Source}} nalezeno."
+
+[asar_meeting_join_consent_notice]
+other = "Než přidáte Bot do schůzky, vždy se domluvte s účastníky. Účastníci vidí, že Bot přepisuje."
+
+[asar_card_title_meeting]
+other = "Nejdřív se domluvte s účastníky"
+
+[asar_approval_sensitive_action]
+other = "Citlivá akce"
+
+[asar_mcp_desc_with_server]
+other = "{{.Description}} pomocí služby {{.ServerDisplayName}}"
+
+[asar_mcp_server_tool_dest]
+other = "Použít nástroj {{.ToolName}} služby {{.ServerDisplayName}} pro {{.DestinationHint}}"
+
+[asar_mcp_server_tool]
+other = "Použít nástroj {{.ToolName}} služby {{.ServerDisplayName}}"
+
+[asar_mcp_tool_dest]
+other = "Použít nástroj {{.ToolName}} připojené služby pro {{.DestinationHint}}"
+
+[asar_mcp_tool]
+other = "Použít nástroj {{.ToolName}} připojené služby"
+
+[asar_mcp_server]
+other = "Použít službu {{.ServerDisplayName}}"
+
+[asar_mcp_default]
+other = "Použít připojenou službu"
+
+[asar_shell_host_desc_wd]
+other = "{{.Description}} na vašem místním počítači ve složce {{.WorkingDirectory}}"
+
+[asar_shell_host_desc]
+other = "{{.Description}} na vašem místním počítači"
+
+[asar_shell_host_wd]
+other = "Spustit příkaz na vašem místním počítači ve složce {{.WorkingDirectory}}"
+
+[asar_shell_host]
+other = "Spustit příkaz na vašem místním počítači"
+
+[asar_shell_box_desc_wd]
+other = "{{.Description}} na počítači Grok Bota ve složce {{.WorkingDirectory}}"
+
+[asar_shell_box_desc]
+other = "{{.Description}} na počítači Grok Bota"
+
+[asar_shell_box_wd]
+other = "Spustit příkaz na počítači Grok Bota ve složce {{.WorkingDirectory}}"
+
+[asar_shell_box]
+other = "Spustit příkaz na počítači Grok Bota"
+
+[asar_phone_call]
+other = "Zavolat na {{.Destination}}"
+
+[asar_phone_call_context]
+other = "Sdílet kontext s hovorem"
+
+[asar_meeting_schedule]
+other = "Naplánovat {{.Meeting}}"
+
+[asar_meeting_join]
+other = "Připojit se k {{.Meeting}}"
+
+[asar_meeting_instruction]
+other = "Uložit pokyn ke schůzce {{.Meeting}}: „{{.Instruction}}“"
+
+[asar_approval_needed]
+other = "Vyžaduje schválení: {{.Resolved}}"
+
+[asar_approval_claim_email]
+other = "Ke získání {{.Address}} je potřeba schválení"
+
+[asar_card_cookie_origin]
+other = "Bot chce použít vaše stávající přihlášení"
+
+[asar_card_connector_grant]
+other = "Povolit {{.Connector}} pro tento tah"
+
+[asar_card_virtual_card]
+other = "Schválit kartu pro obchodníka {{.MerchantName}}"
+
+[asar_card_publish_proposal]
+other = "Publikovat {{.Slug}}?"
+
+[asar_card_x_money]
+other = "Schvalte to v aplikaci X"
+
+[asar_card_wallet_shop]
+other = "Schválit v Shopu"
+
+[asar_card_credential_request_default]
+other = "Žádost o přístup k 1Password"

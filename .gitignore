@@ -1,0 +1,6 @@
+/bin/
+/grokbot.exe
+/grokbot
+/config.toml
+/.openidea/
+/.agents/skills/*/references/*.local.md

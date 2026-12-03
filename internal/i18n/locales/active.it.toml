@@ -1,0 +1,978 @@
+[list_separator]
+other = ", "
+
+[help_usage]
+other = '''grokbot — client CLI che riutilizza la sessione locale dell'app desktop Grok Bot
+
+Utilizzo
+  grokbot whoami
+  grokbot config [init [--force] | path]
+  grokbot box
+  grokbot agents
+  grokbot create <nome> [descrizione]
+  grokbot delete --agent <nome-o-id>
+  grokbot send [--agent <nome-o-id>] [--from <bot-mittente> [--to <bot-destinatario>]] [--attach <percorso-file>]... [--reply-to <id-voce> [--quote <citazione>]] [--wait] [--timeout <secondi>] [<messaggio>]
+  grokbot agent-send --from <bot-mittente> --to <bot-destinatario> [--reply-to <id-voce>] [--wait] [--timeout <secondi>] <messaggio>
+  grokbot wait [--agent <nome-o-id>] [--nonce <nonce>] [--timeout <secondi>]
+  grokbot tail [--agent <nome-o-id>] [--limit <conteggio>]
+  grokbot stop [--agent <nome-o-id>]
+  grokbot pending [--agent <nome-o-id>]
+  grokbot reply [--agent <nome-o-id>] [--entry <id-voce>] [--wait] [--timeout <secondi>] <opzione-o-testo>
+  grokbot allow [--agent <nome-o-id>] [--entry <id-voce>] [--always] [--wait] [--timeout <secondi>]
+  grokbot deny [--agent <nome-o-id>] [--entry <id-voce>] [--wait] [--timeout <secondi>]
+  grokbot health
+  grokbot call [--backend] <comando> [--body <JSON>] [--unsafe]
+
+Opzioni globali
+  --config <percorso>    Percorso del file di configurazione TOML (predefinito ~/.grokbot/config.toml o GROKBOT_CONFIG)
+  --proxy <proxy>        Sostituisci il proxy per questo comando (http://127.0.0.1:10808, socks5://127.0.0.1:10808, direct, system, env, auto)
+  --lang <lingua>        Imposta lingua di visualizzazione (es. en, zh-CN, ja, auto; anche GROKBOT_LANG o config.toml)
+  --debug                Scrivi i log di debug su stderr (anche GROKBOT_DEBUG; output JSONL con --json o GROKBOT_LOG_FORMAT=json)
+  --log-level <livello>  Imposta il livello di log (silent, warn, debug; anche GROKBOT_LOG_LEVEL o config.toml)
+  --json                 Output in formato JSON
+
+Note
+  Le credenziali vengono lette dall'app locale Grok Bot connessa; i token di accesso non vengono mai stampati.
+  agents e create accettano gli alias list e new.
+  La sessione contrassegnata con * è l'ultimo bot selezionato nell'app desktop; specifica un bot di destinazione con --agent (o -a).
+  --wait attende il completamento del turno corrente (predefinito --timeout 180s); se compaiono opzioni o richieste di approvazione in sospeso, termina prima e le elenca.
+  allow approva solo questa azione per impostazione predefinita; passa --always per consentire azioni simili in modo permanente; deny rifiuta questa azione.
+'''
+
+[template_config]
+other = '''# File di configurazione CLI di Grok Bot
+# Percorso predefinito: ~/.grokbot/config.toml
+# Impostabile anche tramite --config <percorso> o la variabile d'ambiente GROKBOT_CONFIG
+
+# Directory dati desktop di Grok Bot (lascia vuoto per il valore predefinito di sistema: Windows %APPDATA%\Grok Bot, macOS ~/Library/Application Support/Grok Bot, Linux $XDG_CONFIG_HOME/Grok Bot o ~/.config/Grok Bot)
+app_data_dir = ""
+
+# URL dell'endpoint Connect RPC del backend
+backend_url = "https://api2.cursor.sh"
+
+# Lingua di visualizzazione: lascia vuoto o imposta "auto" per seguire la lingua del sistema (ripiega su "en" se non supportata)
+# Impostabile anche tramite --lang <lingua> o la variabile d'ambiente GROKBOT_LANG
+lang = ""
+
+# Livello di log: vuoto usa "warn" nelle build release e "debug" nelle build debug
+# Valori: "silent" (nessun log), "warn" (fallback, contenuto mancante, errori di riscrittura e timeout/errori di attesa), "debug" (dettagli di richieste e flussi)
+# Impostabile anche tramite --debug, --log-level <livello> o GROKBOT_DEBUG / GROKBOT_LOG_LEVEL (imposta il formato tramite GROKBOT_LOG_FORMAT=text|json)
+log_level = ""
+
+[proxy]
+# Modalità proxy:
+#   "auto"   - Usa url sotto se impostato; altrimenti controlla HTTPS_PROXY / ALL_PROXY / HTTP_PROXY, il proxy di sistema Windows e le comuni porte proxy locali (predefinito)
+#   "fixed"  - Usa sempre url sotto (o le sostituzioni separate backend / gateway)
+#   "system" - Leggi solo il proxy di sistema Windows (HKCU Internet Settings)
+#   "env"    - Usa solo le variabili d'ambiente HTTPS_PROXY / ALL_PROXY / HTTP_PROXY / NO_PROXY
+#   "direct" - Connessione diretta senza alcun proxy
+mode = "auto"
+
+# URL proxy generale; supporta http://, https://, socks5://, socks5h://
+# Esempio: "http://127.0.0.1:10808" o "socks5://127.0.0.1:10808"
+url = ""
+
+# Opzionale: specifica proxy separati per backend e gateway (ha la precedenza su mode e url)
+# Accetta un URL proxy oppure "direct" / "system" / "env"; lascia vuoto per usare le impostazioni generali sopra
+# backend punta a api2.cursor.sh; gateway punta al gateway sandbox restituito da EnsureSandBox
+backend = ""
+gateway = ""
+
+# Elenco di esclusione separato da virgole o punto e virgola (domini, .suffisso, IP, CIDR, 127.*, <local>)
+no_proxy = "localhost,127.0.0.1,::1"
+'''
+
+[err_invalid_locale]
+other = "lingua non supportata {{.Value}} (atteso \"auto\" o uno di: {{.Supported}})"
+
+[err_invalid_locale_source]
+other = "lingua {{.Target}} non valida {{.Value}} (atteso \"auto\" o uno di: {{.Supported}})"
+
+[err_wait_session_uninitialized]
+other = "la sessione di attesa non è inizializzata."
+
+[turn_timeout_notice]
+other = "Timeout di attesa scaduto (l'attività remota è ancora in esecuzione e non è stata interrotta); output ricevuto finora:"
+
+[turn_timeout_hint_nonce]
+other = "Esegui grokbot wait --nonce {{.Nonce}} più tardi per continuare a recuperare i risultati."
+
+[turn_timeout_hint_no_nonce]
+other = "Esegui grokbot wait, grokbot pending o grokbot tail più tardi per verificare lo stato e i risultati più recenti."
+
+[turn_needs_you_notice]
+other = "Turno corrente in pausa con richieste utente in sospeso:"
+
+[turn_failure_notice]
+other = "Turno corrente non riuscito: {{.Summary}}"
+
+[cmd_config_init_done]
+other = "File di configurazione predefinito scritto: {{.Path}}"
+
+[config_state_uncreated]
+other = "non creato (valori predefiniti in uso; esegui grokbot config init per generarlo)"
+
+[config_state_loaded]
+other = "caricato"
+
+[config_line_config]
+other = "Configurazione {{.Path}} ({{.State}})"
+
+[config_line_data]
+other = "Dati           {{.AppDataDir}}"
+
+[config_line_backend]
+other = "Backend        {{.BackendURL}}"
+
+[config_line_language]
+other = "Lingua         {{.Locale}}  [{{.Source}}]"
+
+[config_line_log]
+other = "Log            {{.Level}}  [{{.Source}}]"
+
+[config_line_proxy_mode]
+other = "Modalità proxy {{.Mode}}"
+
+[config_line_proxy_backend]
+other = "Proxy backend  {{.Proxy}}  [{{.Source}}]"
+
+[config_line_proxy_gateway]
+other = "Proxy gateway  {{.Proxy}}  [{{.Source}}]"
+
+[unknown]
+other = "sconosciuto"
+
+[whoami_no_email]
+other = "(nessuna email)"
+
+[whoami_line_account]
+other = "Account   {{.Email}}"
+
+[whoami_line_team]
+other = "Team      {{.TeamID}}"
+
+[whoami_line_expires]
+other = "Scadenza  {{.Expires}}"
+
+[usage_create]
+other = "utilizzo: grokbot create <nome> [descrizione]"
+
+[cmd_create_done]
+other = "Creato {{.Name}}  {{.ID}}"
+
+[box_token_missing]
+other = "mancante"
+
+[box_token_ready]
+other = "presente"
+
+[box_line_host]
+other = "Host     {{.Host}}"
+
+[box_line_state]
+other = "Stato    {{.State}}"
+
+[box_line_cluster]
+other = "Cluster  {{.Cluster}}"
+
+[box_line_token]
+other = "Token    {{.Token}}"
+
+[health_ok]
+other = "Gateway integro"
+
+[health_unhealthy]
+other = "Gateway non integro"
+
+[err_agent_send_missing_from]
+other = "specifica il bot mittente con --from <bot-mittente>."
+
+[err_agent_send_missing_to]
+other = "specifica il bot destinatario con --to o --agent."
+
+[err_agent_send_no_attach]
+other = "gli allegati non sono supportati per i messaggi tra bot; rimuovi --attach."
+
+[err_agent_send_no_quote]
+other = "--quote non è supportato per i messaggi tra bot."
+
+[err_missing_message_text]
+other = "fornisci un messaggio da inviare."
+
+[err_agent_send_refused]
+other = "consegna del messaggio bot rifiutata dal backend: {{.Code}}"
+
+[cmd_agent_send_done]
+other = "Inviato da {{.From}} a {{.To}} ({{.Code}})"
+
+[err_delete_missing_target]
+other = "delete richiede un obiettivo: grokbot delete --agent <nome-o-id>"
+
+[cmd_delete_done]
+other = "Eliminato {{.Name}}"
+
+[cmd_stop_done]
+other = "Arrestato {{.Name}}"
+
+[cmd_stop_not_running]
+other = "{{.Name}} non è in esecuzione"
+
+[err_widget_invalid_option]
+other = "opzione non valida; valori disponibili: {{.Options}}"
+
+[usage_reply]
+other = "utilizzo: grokbot reply <opzione-o-testo>"
+
+[err_reply_submit_failed]
+other = "invio non riuscito: {{.Reason}}"
+
+[err_reply_not_accepted]
+other = "invio non riuscito: il server non ha accettato la risposta."
+
+[cmd_reply_done]
+other = "Risposto: {{.Value}}"
+
+[err_card_desktop_only]
+other = "questa richiesta di approvazione deve essere gestita nell'app desktop Grok Bot."
+
+[err_card_missing_request_id]
+other = "questa richiesta non ha requestId e non può essere inviata."
+
+[err_approval_refused]
+other = "richiesta di approvazione rifiutata dal server: {{.Reason}}"
+
+[err_approval_not_accepted]
+other = "la richiesta di approvazione non è stata accettata dal server."
+
+[cmd_allow_done]
+other = "Consentito {{.EntryID}} ({{.Resolution}})"
+
+[cmd_deny_done]
+other = "Rifiutato {{.EntryID}} ({{.Resolution}})"
+
+[err_attach_empty_path]
+other = "specifica un percorso file valido per --attach."
+
+[err_send_empty]
+other = "fornisci un testo di messaggio o specifica un allegato con --attach."
+
+[err_quote_requires_reply_to]
+other = "--quote deve essere usato con --reply-to."
+
+[err_send_failed_reason]
+other = "invio del messaggio non riuscito: {{.Reason}}"
+
+[err_send_failed]
+other = "invio del messaggio non riuscito."
+
+[err_send_unknown_delivery]
+other = "il backend ha restituito uno stato di consegna sconosciuto: {{.Delivery}}"
+
+[err_send_rejected_code]
+other = "messaggio rifiutato dal server: {{.Code}}"
+
+[err_send_rejected]
+other = "messaggio rifiutato dal server."
+
+[err_send_unconfirmed]
+other = "il server non ha confermato la consegna del messaggio."
+
+[cmd_send_done]
+other = "Inviato a {{.Name}}"
+
+[usage_call_backend]
+other = "utilizzo: grokbot call --backend <metodo> [--body <JSON>] [--unsafe]"
+
+[usage_call]
+other = "utilizzo: grokbot call [--backend] <comando> [--body <JSON>] [--unsafe]"
+
+[err_call_unsafe_backend]
+other = "il metodo backend {{.Name}} modifica lo stato del server o legge credenziali sensibili; passa --unsafe per eseguire."
+
+[err_call_unsafe_gateway]
+other = "il comando {{.Name}} modifica lo stato dell'host o le credenziali; passa --unsafe per eseguire."
+
+[err_body_invalid_json]
+other = "--body non è un JSON valido."
+
+[err_body_must_be_object]
+other = "--body per le chiamate --backend deve essere un oggetto JSON."
+
+[err_flag_empty]
+other = "{{.Flag}} non può essere vuoto."
+
+[err_canceled]
+other = "operazione annullata."
+
+[err_timeout_out_of_range]
+other = "--timeout è fuori dall'intervallo consentito."
+
+[err_unknown_command]
+other = "comando sconosciuto: {{.Command}}. Esegui grokbot help per vedere l'utilizzo."
+
+[err_flag_invalid_bool]
+other = "valore non valido per {{.Flag}}: {{.Value}} (atteso: true, false)."
+
+[err_flag_unknown]
+other = "flag sconosciuto: {{.Flag}}."
+
+[err_flag_missing_value]
+other = "il flag {{.Flag}} richiede un valore."
+
+[err_flag_positive_int]
+other = "--{{.Flag}} deve essere un intero positivo."
+
+[err_flag_positive_float]
+other = "--{{.Flag}} deve essere un numero positivo."
+
+[err_home_dir_unknown]
+other = "impossibile determinare la directory home dell'utente; passa --config per specificare un percorso di configurazione."
+
+[err_config_read]
+other = "impossibile leggere il file di configurazione {{.Path}}: {{.Err}}"
+
+[err_config_parse]
+other = "analisi del file di configurazione {{.Path}} non riuscita: {{.Err}}"
+
+[err_config_unknown_keys]
+other = "il file di configurazione {{.Path}} contiene chiavi sconosciute: {{.Keys}}"
+
+[err_config_lang]
+other = "lang: {{.Err}}"
+
+[err_config_log_level]
+other = "log_level: {{.Err}}"
+
+[err_proxy_flag_invalid]
+other = "valore --proxy non valido: {{.Err}}"
+
+[err_proxy_mode_invalid]
+other = "proxy.mode non valido: {{.Value}} (atteso: auto, fixed, system, env, direct)"
+
+[err_proxy_url_invalid]
+other = "proxy.url non valido: {{.Err}}"
+
+[err_proxy_fixed_requires_url]
+other = "proxy.mode \"fixed\" richiede proxy.url (o proxy.backend / proxy.gateway)."
+
+[err_proxy_target_invalid]
+other = "{{.Field}} non valido: {{.Err}}"
+
+[err_config_exists]
+other = "il file di configurazione esiste già: {{.Path}} (passa --force per sovrascrivere)"
+
+[err_config_mkdir]
+other = "creazione della directory di configurazione non riuscita: {{.Err}}"
+
+[err_config_write]
+other = "scrittura del file di configurazione non riuscita: {{.Err}}"
+
+[err_log_level_invalid]
+other = "livello di log non valido {{.Value}} (atteso: silent, warn, debug)"
+
+[err_env_debug_invalid]
+other = "valore GROKBOT_DEBUG non valido: {{.Value}} (atteso: 0, 1, true, false, json)"
+
+[err_env_log_level]
+other = "GROKBOT_LOG_LEVEL non valido: {{.Err}}"
+
+[err_flag_log_level]
+other = "--log-level non valido: {{.Err}}"
+
+[err_env_log_format_invalid]
+other = "valore GROKBOT_LOG_FORMAT non valido: {{.Value}} (atteso: text, json)"
+
+[err_proxy_empty]
+other = "l'URL del proxy è vuoto"
+
+[err_proxy_invalid_format]
+other = "formato URL del proxy non valido"
+
+[err_proxy_unsupported_scheme]
+other = "schema proxy non supportato {{.Scheme}} (supportati: http, https, socks5, socks5h)"
+
+[err_proxy_missing_host]
+other = "nell'URL del proxy manca il nome host"
+
+[err_proxy_env_invalid]
+other = "URL proxy non valido nella variabile d'ambiente {{.Var}}: {{.Err}}"
+
+[err_proxy_windows_invalid]
+other = "URL proxy di sistema Windows non valido: {{.Err}}"
+
+[err_no_agents_available]
+other = "nessun bot disponibile; creane uno con grokbot create o nell'app desktop Grok Bot."
+
+[err_multiple_agents_no_default]
+other = "sono disponibili più bot e nessuno è selezionato nell'app desktop; specificane uno con --agent <nome-o-id>."
+
+[err_ambiguous_agent_id]
+other = "più bot corrispondono a {{.Query}}; specifica la destinazione per ID."
+
+[err_ambiguous_agent_exact_or_id]
+other = "più bot corrispondono a {{.Query}}; specifica il nome completo o l'ID."
+
+[err_agent_not_found]
+other = "nessun bot trovato corrispondente a {{.Query}}. Esegui grokbot agents per elencare i bot disponibili."
+
+[agent_state_running]
+other = "in esecuzione"
+
+[agent_state_pending]
+other = "in attesa"
+
+[agent_state_idle]
+other = "inattivo"
+
+[agent_badge_group]
+other = "[gruppo] "
+
+[agents_empty]
+other = "Nessuna sessione disponibile."
+
+[agent_unnamed]
+other = "(senza nome)"
+
+[agent_list_row]
+other = "{{.Mark}} {{.Badge}}{{.Name}}\t{{.State}}\tnon letti {{.Unread}}\t{{.ID}}"
+
+[card_title_widget]
+other = "Seleziona opzione"
+
+[card_title_local_tool]
+other = "Autorizzazione strumento locale"
+
+[card_title_auto_review]
+other = "Approvazione necessaria"
+
+[card_title_desktop]
+other = "Approvazione su desktop"
+
+[card_heading_with_author]
+other = "{{.Index}}. {{.Title}} ({{.Author}})  {{.EntryID}}"
+
+[cards_none]
+other = "Nessuna richiesta in sospeso."
+
+[err_cards_none]
+other = "nessuna richiesta in sospeso."
+
+[err_card_not_found]
+other = "voce {{.EntryID}} non trovata."
+
+[err_cards_multiple]
+other = "esistono più richieste in sospeso; esegui grokbot pending per elencarle e specifica --entry <id>."
+
+[speaker_bot_pair]
+other = "bot {{.From}} -> {{.To}}"
+
+[speaker_from_bot]
+other = "da bot {{.From}}"
+
+[speaker_to_bot]
+other = "a bot {{.To}}"
+
+[speaker_user]
+other = "Utente"
+
+[attachment_unnamed_file]
+other = "file senza nome"
+
+[attachment_line]
+other = "[allegato] {{.Name}}{{.Dim}}"
+
+[attachment_line_path]
+other = "[allegato] {{.Name}}{{.Dim}}  {{.Path}}"
+
+[attachment_alt_line]
+other = "Alt: {{.Alt}}"
+
+[attachment_unnamed_user]
+other = "allegato senza nome"
+
+[speaker_notice]
+other = "Avviso di sistema"
+
+[visualization_title]
+other = "[grafico] {{.Title}}"
+
+[visualization_empty]
+other = "[grafico]"
+
+[widget_replied]
+other = "Risposto: {{.Answer}}"
+
+[tail_empty]
+other = "(nessun messaggio da mostrare)"
+
+[turn_no_new_text]
+other = "(nessuna nuova risposta testuale in questo turno)"
+
+[err_use_box_too_many_uploads]
+other = "troppi caricamenti simultanei; riprova più tardi"
+
+[err_use_box_team_unavailable]
+other = "l'ambiente del team non è disponibile"
+
+[err_use_box_computer_unreachable]
+other = "l'host non è raggiungibile"
+
+[err_use_box_server_write_failed]
+other = "il server non è riuscito a scrivere l'allegato"
+
+[err_attach_refusal_too_large]
+other = "la dimensione del file supera il limite"
+
+[err_attach_refusal_agent_full]
+other = "lo spazio allegati è pieno per questa sessione"
+
+[err_attach_refusal_expired]
+other = "sessione di caricamento scaduta"
+
+[err_attach_refusal_incomplete]
+other = "le parti del caricamento sono incomplete"
+
+[err_attach_refusal_size_mismatch]
+other = "la dimensione caricata non corrisponde a quella dichiarata"
+
+[err_attach_refusal_not_an_image]
+other = "il file non è un'immagine valida"
+
+[err_attach_refusal_target_changed]
+other = "la sessione di destinazione è cambiata"
+
+[err_attach_refusal_unsupported_type]
+other = "tipo di file non supportato"
+
+[err_error_code]
+other = "codice di errore {{.Code}}"
+
+[err_attach_missing_put_url]
+other = "URL di caricamento su object storage mancante."
+
+[err_attach_chunks_no_path]
+other = "il caricamento a blocchi del backend non ha restituito un percorso allegato."
+
+[err_attach_presign_single]
+other = "impossibile ottenere l'URL di caricamento per l'allegato {{.File}}: {{.Err}}"
+
+[err_attach_put_failed]
+other = "caricamento dell'allegato {{.File}} su object storage non riuscito: {{.Err}}"
+
+[err_attach_presign_parts]
+other = "impossibile ottenere gli URL di caricamento multiparte per l'allegato {{.File}}: {{.Err}}"
+
+[err_attach_refused]
+other = "il backend ha rifiutato il caricamento per l'allegato {{.File}}: {{.Reason}}"
+
+[err_attach_missing_part_url]
+other = "il backend non ha restituito l'URL di caricamento per la parte {{.Part}} dell'allegato {{.File}}."
+
+[err_attach_put_part_failed]
+other = "caricamento della parte {{.Part}} dell'allegato {{.File}} su object storage non riuscito: {{.Err}}"
+
+[err_attach_stat]
+other = "impossibile eseguire stat sul file allegato {{.Path}}: {{.Err}}"
+
+[err_attach_is_dir]
+other = "il percorso dell'allegato non può essere una directory: {{.Path}}"
+
+[err_attach_too_large]
+other = "il file allegato {{.Path}} supera il limite di dimensione di 256 MiB."
+
+[err_attach_invalid_name]
+other = "nome file allegato non valido: {{.Path}}"
+
+[err_attach_read]
+other = "lettura del file allegato {{.Path}} non riuscita: {{.Err}}"
+
+[err_attach_begin]
+other = "avvio del caricamento per l'allegato {{.File}} non riuscito: {{.Err}}"
+
+[err_request_refused]
+other = "richiesta rifiutata"
+
+[err_attach_chunk_failed]
+other = "caricamento dell'allegato {{.File}} non riuscito: {{.Err}}"
+
+[err_attach_unsupported_mode]
+other = "il backend ha restituito una modalità di caricamento allegati non supportata: {{.Mode}}"
+
+[err_attach_403_fallback]
+other = "il caricamento su object storage per l'allegato {{.File}} ha restituito HTTP 403 e il fallback al caricamento a blocchi sul backend non è riuscito: {{.Err}}"
+
+[err_attach_complete]
+other = "completamento del caricamento per l'allegato {{.File}} non riuscito: {{.Err}}"
+
+[err_attach_save_refused]
+other = "il backend ha rifiutato il salvataggio dell'allegato {{.File}}: {{.Reason}}"
+
+[err_attach_missing_alias]
+other = "il backend non ha restituito un percorso salvato per l'allegato {{.File}}."
+
+[err_response_too_large]
+one = "il corpo della risposta supera il limite di dimensione ({{.Limit}} byte)."
+many = "il corpo della risposta supera il limite di dimensione ({{.Limit}} byte)."
+other = "il corpo della risposta supera il limite di dimensione ({{.Limit}} byte)."
+
+[err_server_refused]
+other = "richiesta rifiutata dal server"
+
+[err_colon_prefix]
+other = "{{.Prefix}}: "
+
+[err_request_failed_prefix]
+other = "richiesta {{.Target}} non riuscita: "
+
+[err_prefix_read_response]
+other = "{{.Prefix}}: lettura della risposta non riuscita: "
+
+[err_read_response_prefix]
+other = "{{.Target}} non è riuscito a leggere la risposta: "
+
+[err_connect_host_prefix]
+other = "impossibile connettersi all'host di Grok Bot"
+
+[err_target_failed_detail]
+other = "{{.Target}} non riuscito: {{.Detail}}"
+
+[err_request_failed_simple]
+other = "richiesta {{.Target}} non riuscita"
+
+[err_host_connect_detail]
+other = "impossibile connettersi all'host di Grok Bot: {{.Detail}}"
+
+[err_missing_gateway_url]
+other = "il backend non ha restituito un URL gateway di Grok Bot."
+
+[box_invalid_host]
+other = "(host non valido)"
+
+[err_stream_frame_too_large]
+other = "il frame del flusso del backend supera il limite di dimensione."
+
+[err_stream_unsupported_flags]
+other = "il flusso del backend contiene flag di frame non supportati: 0x{{.Flags}}"
+
+[err_stream_decompress]
+other = "decompressione del frame del flusso del backend non riuscita: {{.Err}}"
+
+[err_stream_decompress_read]
+other = "lettura del frame del flusso decompresso del backend non riuscita: {{.Err}}"
+
+[err_stream_decompress_verify]
+other = "verifica del frame del flusso decompresso del backend non riuscita: {{.Err}}"
+
+[err_stream_json_parse]
+other = "analisi JSON nel frame del flusso del backend non riuscita: {{.Err}}"
+
+[err_missing_backend_params]
+other = "parametri di connessione al backend mancanti."
+
+[err_missing_watch_agent_ids]
+other = "ID di sessione di destinazione da monitorare mancanti."
+
+[err_connect_prefix]
+other = "connessione {{.Target}} non riuscita: "
+
+[err_connect_detail]
+other = "connessione {{.Target}} non riuscita: {{.Detail}}"
+
+[err_stream_stalled]
+other = "il flusso eventi del backend è in stallo; riconnessione in corso."
+
+[err_sse_connect_http]
+other = "connessione a /events non riuscita (HTTP {{.Status}}): {{.Detail}}"
+
+[err_sse_event_too_large]
+one = "l'evento SSE del gateway supera il limite di dimensione ({{.Limit}} byte)."
+many = "l'evento SSE del gateway supera il limite di dimensione ({{.Limit}} byte)."
+other = "l'evento SSE del gateway supera il limite di dimensione ({{.Limit}} byte)."
+
+[card_desktop_fallback_detail]
+other = "Questa richiesta deve essere gestita nell'app desktop Grok Bot."
+
+[turn_failure_default]
+other = "Turno non riuscito."
+
+[err_base64_empty]
+other = "contenuto vuoto"
+
+[err_base64_decode]
+other = "decodifica Base64 non riuscita"
+
+[err_no_gateway_or_backend]
+other = "nessuna connessione gateway o backend disponibile."
+
+[err_delete_no_gateway]
+other = "eliminazione di {{.Name}} non riuscita: impossibile raggiungere il gateway sandbox per rimuovere il record locale."
+
+[err_delete_gateway_refused]
+other = "eliminazione di {{.Name}} non riuscita: il gateway ha rifiutato la richiesta di eliminazione."
+
+[err_delete_failed_err]
+other = "eliminazione di {{.Name}} non riuscita: {{.Err}}"
+
+[err_delete_still_present]
+other = "eliminazione di {{.Name}} non riuscita: il bot è ancora presente nell'elenco."
+
+[err_secrets_plaintext]
+other = "rifiuto di leggere un formato di credenziali non crittografato."
+
+[err_secrets_invalid_scope]
+other = "formato dell'ambito credenziali non valido."
+
+[err_secrets_missing_decryptor]
+other = "decifratore di credenziali locali mancante."
+
+[err_secrets_unsupported_file_key]
+other = "le credenziali sono associate a una chiave file non supportata."
+
+[err_secrets_missing_encryptor]
+other = "cifratore di credenziali locali mancante."
+
+[err_secrets_missing_field]
+other = "campo credenziali crittografato mancante"
+
+[err_secrets_unsupported_version]
+other = "versione delle credenziali locali Grok Bot non supportata."
+
+[err_secrets_parse_accounts]
+other = "impossibile analizzare i dati dell'account Grok Bot; accedi di nuovo nell'app desktop."
+
+[err_secrets_not_found]
+other = "dati di accesso Grok Bot non trovati; accedi prima nell'app desktop."
+
+[err_secrets_read]
+other = "impossibile leggere i dati di accesso Grok Bot: {{.Err}}"
+
+[err_secrets_invalid_format]
+other = "formato dei dati di accesso Grok Bot non valido."
+
+[err_secrets_no_active_account]
+other = "nessun account Grok Bot connesso; accedi prima nell'app desktop."
+
+[err_secrets_writeback_missing]
+other = "il file delle credenziali locali non esiste più; riscrittura del token aggiornato ignorata."
+
+[err_secrets_writeback_read]
+other = "impossibile leggere il file delle credenziali locali; riscrittura del token aggiornato ignorata: {{.Err}}"
+
+[err_secrets_writeback_format]
+other = "formato del file delle credenziali locali non valido; riscrittura del token aggiornato ignorata."
+
+[err_secrets_writeback_account_removed]
+other = "l'account corrente è stato rimosso dalle credenziali locali; riscrittura del token aggiornato ignorata."
+
+[err_secrets_writeback_multi_account]
+other = "le credenziali locali sono passate al formato multi-account; riscrittura del token aggiornato ignorata."
+
+[err_secrets_missing_path]
+other = "percorso del file delle credenziali locali mancante."
+
+[err_session_missing]
+other = "sessione di accesso mancante."
+
+[err_session_expired]
+other = "sessione scaduta; apri l'app desktop Grok Bot e accedi di nuovo."
+
+[err_session_dpop]
+other = "il token di aggiornamento è protetto da DPoP desktop ed è scaduto; apri l'app desktop Grok Bot per aggiornare la sessione."
+
+[err_session_no_refresh_token]
+other = "la sessione non ha alcun token di aggiornamento; apri l'app desktop Grok Bot e accedi di nuovo."
+
+[err_refresh_request_prefix]
+other = "richiesta di aggiornamento token non riuscita: "
+
+[err_refresh_read_prefix]
+other = "lettura della risposta di aggiornamento token non riuscita: "
+
+[err_refresh_http_failed]
+other = "sessione scaduta e aggiornamento token non riuscito (HTTP {{.Status}}); apri l'app desktop Grok Bot e accedi di nuovo."
+
+[err_refresh_invalid_response]
+other = "l'aggiornamento token ha restituito una risposta non interpretabile; apri l'app desktop Grok Bot e accedi di nuovo."
+
+[err_refresh_revoked]
+other = "la sessione è stata revocata dal server; apri l'app desktop Grok Bot e accedi di nuovo."
+
+[err_refresh_missing_access]
+other = "la risposta di aggiornamento token non includeva un nuovo token di accesso; apri l'app desktop Grok Bot e accedi di nuovo."
+
+[platform_macos_keychain]
+other = "Portachiavi macOS"
+
+[err_platform_unsupported_appdata]
+other = "la ricerca automatica della directory dati Grok Bot non è supportata su questa piattaforma; imposta app_data_dir nella configurazione."
+
+[err_platform_unsupported_secrets]
+other = "la lettura delle credenziali locali crittografate di Grok Bot non è supportata su questa piattaforma."
+
+[err_platform_dpapi_empty_key]
+other = "la chiave di crittografia locale di Grok Bot è vuota."
+
+[err_platform_dpapi_unprotect]
+other = "l'utente Windows corrente non può decifrare la chiave locale Grok Bot tramite DPAPI; esegui con lo stesso account Windows usato per accedere a Grok Bot."
+
+[err_platform_key_length]
+other = "lunghezza imprevista della chiave locale Grok Bot."
+
+[err_platform_windows_appdata]
+other = "impossibile individuare la directory dati Grok Bot: né APPDATA né la directory home dell'utente è impostata."
+
+[err_platform_darwin_appdata]
+other = "impossibile individuare la directory dati Grok Bot: directory home dell'utente sconosciuta."
+
+[err_platform_linux_appdata]
+other = "impossibile individuare la directory dati Grok Bot: né XDG_CONFIG_HOME né la directory home dell'utente è impostata."
+
+[err_platform_missing_dpapi]
+other = "funzione di decifratura Windows DPAPI mancante."
+
+[err_platform_read_local_state]
+other = "impossibile leggere Grok Bot Local State: {{.Err}}"
+
+[err_platform_missing_encrypted_key]
+other = "chiave crittografata mancante in Grok Bot Local State."
+
+[err_platform_bad_key_base64]
+other = "formato Base64 non valido nella chiave crittografata Grok Bot."
+
+[err_platform_unsupported_key_format]
+other = "formato di crittografia chiave Grok Bot non supportato (atteso DPAPI)."
+
+[err_platform_cred_base64]
+other = "decodifica Base64 delle credenziali non riuscita."
+
+[err_platform_cred_v10]
+other = "le credenziali non corrispondono al formato di crittografia v10 atteso."
+
+[err_platform_cred_gcm]
+other = "decifratura delle credenziali con AES-256-GCM non riuscita."
+
+[err_platform_missing_keyring_reader]
+other = "lettore del portachiavi di sistema mancante."
+
+[err_platform_keyring_empty]
+other = "il portachiavi di sistema ha restituito una password vuota."
+
+[err_platform_cred_format]
+other = "le credenziali non corrispondono al formato di crittografia atteso."
+
+[err_platform_cred_length]
+other = "lunghezza del testo cifrato delle credenziali non valida."
+
+[err_platform_cred_cbc_utf8]
+other = "output delle credenziali decifrato con AES-128-CBC non valido."
+
+[err_platform_cred_cbc]
+other = "decifratura delle credenziali con AES-128-CBC non riuscita."
+
+[err_platform_keyring_timeout]
+other = "timeout durante la lettura della password di crittografia Grok Bot da {{.Source}}."
+
+[err_platform_keyring_missing_tool]
+other = "{{.Tool}} non trovato; impossibile leggere la password di crittografia Grok Bot da {{.Source}}."
+
+[err_platform_keyring_read]
+other = "lettura della password di crittografia Grok Bot da {{.Source}} non riuscita; assicurati di aver effettuato l'accesso a Grok Bot e che il portachiavi sia sbloccato."
+
+[err_platform_keyring_not_found]
+other = "password di crittografia Grok Bot non trovata in {{.Source}}."
+
+[asar_meeting_join_consent_notice]
+other = "Avvisa sempre i partecipanti prima di aggiungere il Bot a una riunione. I partecipanti possono vedere che il Bot sta trascrivendo."
+
+[asar_card_title_meeting]
+other = "Avvisa prima i partecipanti"
+
+[asar_approval_sensitive_action]
+other = "Azione sensibile"
+
+[asar_mcp_desc_with_server]
+other = "{{.Description}} con {{.ServerDisplayName}}"
+
+[asar_mcp_server_tool_dest]
+other = "Usa lo strumento {{.ToolName}} di {{.ServerDisplayName}} per {{.DestinationHint}}"
+
+[asar_mcp_server_tool]
+other = "Usa lo strumento {{.ToolName}} di {{.ServerDisplayName}}"
+
+[asar_mcp_tool_dest]
+other = "Usa lo strumento {{.ToolName}} del servizio connesso per {{.DestinationHint}}"
+
+[asar_mcp_tool]
+other = "Usa lo strumento {{.ToolName}} del servizio connesso"
+
+[asar_mcp_server]
+other = "Usa {{.ServerDisplayName}}"
+
+[asar_mcp_default]
+other = "Usa un servizio connesso"
+
+[asar_shell_host_desc_wd]
+other = "{{.Description}} sul tuo computer locale da {{.WorkingDirectory}}"
+
+[asar_shell_host_desc]
+other = "{{.Description}} sul tuo computer locale"
+
+[asar_shell_host_wd]
+other = "Esecuzione di un comando sul tuo computer locale da {{.WorkingDirectory}}"
+
+[asar_shell_host]
+other = "Esecuzione di un comando sul tuo computer locale"
+
+[asar_shell_box_desc_wd]
+other = "{{.Description}} sul computer di Grok Bot da {{.WorkingDirectory}}"
+
+[asar_shell_box_desc]
+other = "{{.Description}} sul computer di Grok Bot"
+
+[asar_shell_box_wd]
+other = "Esecuzione di un comando sul computer di Grok Bot da {{.WorkingDirectory}}"
+
+[asar_shell_box]
+other = "Esecuzione di un comando sul computer di Grok Bot"
+
+[asar_phone_call]
+other = "Effettua una telefonata a {{.Destination}}"
+
+[asar_phone_call_context]
+other = "Condividi il contesto con la tua chiamata"
+
+[asar_meeting_schedule]
+other = "Pianifica {{.Meeting}}"
+
+[asar_meeting_join]
+other = "Partecipa a {{.Meeting}}"
+
+[asar_meeting_instruction]
+other = "Salva un’istruzione per la riunione {{.Meeting}}: “{{.Instruction}}”"
+
+[asar_approval_needed]
+other = "Approvazione necessaria: {{.Resolved}}"
+
+[asar_approval_claim_email]
+other = "Serve l’approvazione per riservare {{.Address}}"
+
+[asar_card_cookie_origin]
+other = "Il Bot vuole usare i tuoi accessi esistenti"
+
+[asar_card_connector_grant]
+other = "Consenti {{.Connector}} per questo turno"
+
+[asar_card_virtual_card]
+other = "Approva una carta per {{.MerchantName}}"
+
+[asar_card_publish_proposal]
+other = "Pubblicare {{.Slug}}?"
+
+[asar_card_x_money]
+other = "Approva nell’app X"
+
+[asar_card_wallet_shop]
+other = "Approva in Shop"
+
+[asar_card_credential_request_default]
+other = "Richiesta di accesso 1Password"

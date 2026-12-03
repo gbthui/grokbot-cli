@@ -1,0 +1,980 @@
+[list_separator]
+other = ", "
+
+[help_usage]
+other = '''grokbot — odjemalec CLI, ki uporablja lokalno sejo namizne aplikacije Grok Bot
+
+Uporaba
+  grokbot whoami
+  grokbot config [init [--force] | path]
+  grokbot box
+  grokbot agents
+  grokbot create <ime> [opis]
+  grokbot delete --agent <ime-ali-id>
+  grokbot send [--agent <ime-ali-id>] [--from <bot-pošiljatelj> [--to <bot-prejemnik>]] [--attach <pot-do-datoteke>]... [--reply-to <id-vnosa> [--quote <citat>]] [--wait] [--timeout <sekunde>] [<sporočilo>]
+  grokbot agent-send --from <bot-pošiljatelj> --to <bot-prejemnik> [--reply-to <id-vnosa>] [--wait] [--timeout <sekunde>] <sporočilo>
+  grokbot wait [--agent <ime-ali-id>] [--nonce <nonce>] [--timeout <sekunde>]
+  grokbot tail [--agent <ime-ali-id>] [--limit <število>]
+  grokbot stop [--agent <ime-ali-id>]
+  grokbot pending [--agent <ime-ali-id>]
+  grokbot reply [--agent <ime-ali-id>] [--entry <id-vnosa>] [--wait] [--timeout <sekunde>] <možnost-ali-besedilo>
+  grokbot allow [--agent <ime-ali-id>] [--entry <id-vnosa>] [--always] [--wait] [--timeout <sekunde>]
+  grokbot deny [--agent <ime-ali-id>] [--entry <id-vnosa>] [--wait] [--timeout <sekunde>]
+  grokbot health
+  grokbot call [--backend] <ukaz> [--body <JSON>] [--unsafe]
+
+Globalne možnosti
+  --config <pot>       Pot do konfiguracijske datoteke TOML (privzeto ~/.grokbot/config.toml ali GROKBOT_CONFIG)
+  --proxy <proxy>      Preglasi proxy za ta ukaz (http://127.0.0.1:10808, socks5://127.0.0.1:10808, direct, system, env, auto)
+  --lang <jezik>       Nastavi jezik prikaza (npr. en, zh-CN, ja, auto; tudi GROKBOT_LANG ali config.toml)
+  --debug              Zapisuj dnevnike za odpravljanje napak v stderr (tudi GROKBOT_DEBUG; z --json ali GROKBOT_LOG_FORMAT=json izpiše JSONL)
+  --log-level <raven>  Nastavi raven beleženja (silent, warn, debug; tudi GROKBOT_LOG_LEVEL ali config.toml)
+  --json               Izpis v obliki JSON
+
+Opombe
+  Poverilnice se preberejo iz prijavljene lokalne aplikacije Grok Bot; dostopni žetoni se nikoli ne izpišejo.
+  agents in create podpirata vzdevka list in new.
+  Seja z oznako * je bot, ki je bil nazadnje izbran v namizni aplikaciji; ciljnega bota določite z --agent (ali -a).
+  --wait počaka na konec trenutne poteze (privzeto --timeout 180s); če se pojavijo čakajoče možnosti ali kartice za odobritev, se vrne predčasno in jih izpiše.
+  allow privzeto odobri samo to dejanje; za trajno dovoljenje podobnih dejanj dodajte --always; deny to dejanje zavrne.
+'''
+
+[template_config]
+other = '''# Konfiguracijska datoteka za Grok Bot CLI
+# Privzeta pot: ~/.grokbot/config.toml
+# Lahko se nastavi tudi z --config <pot> ali spremenljivko okolja GROKBOT_CONFIG
+
+# Podatkovni imenik namizne aplikacije Grok Bot (pustite prazno za privzeto pot OS: Windows %APPDATA%\Grok Bot, macOS ~/Library/Application Support/Grok Bot, Linux $XDG_CONFIG_HOME/Grok Bot ali ~/.config/Grok Bot)
+app_data_dir = ""
+
+# URL končne točke Connect RPC zaledja
+backend_url = "https://api2.cursor.sh"
+
+# Jezik prikaza: pustite prazno ali nastavite na "auto", da sledi nastavitvam OS (ob nepodprtem jeziku uporabi "en")
+# Lahko se preglasi tudi z --lang <jezik> ali spremenljivko okolja GROKBOT_LANG
+lang = ""
+
+# Raven beleženja: prazna vrednost privzeto pomeni "warn" v izdajah release in "debug" v izdajah debug
+# Vrednosti: "silent" (brez dnevnikov), "warn" (nadomestne poti, manjkajoča vsebina, napake povratnega zapisa ter poteki/napake čakanja), "debug" (podrobnosti zahtev in tokov)
+# Lahko se preglasi tudi z --debug, --log-level <raven> ali GROKBOT_DEBUG / GROKBOT_LOG_LEVEL (obliko nastavite z GROKBOT_LOG_FORMAT=text|json)
+log_level = ""
+
+[proxy]
+# Način proxy:
+#   "auto"   - Uporabi spodnji url, če je nastavljen; sicer preveri HTTPS_PROXY / ALL_PROXY / HTTP_PROXY, sistemski proxy Windows in pogosta lokalna vrata proxy (privzeto)
+#   "fixed"  - Vedno uporabi spodnji url (ali ločene nastavitve za backend / gateway)
+#   "system" - Bere samo sistemski proxy Windows (HKCU Internet Settings)
+#   "env"    - Uporabi samo spremenljivke okolja HTTPS_PROXY / ALL_PROXY / HTTP_PROXY / NO_PROXY
+#   "direct" - Neposredna povezava brez proxyja
+mode = "auto"
+
+# Splošni URL proxyja; podpira http://, https://, socks5://, socks5h://
+# Primer: "http://127.0.0.1:10808" ali "socks5://127.0.0.1:10808"
+url = ""
+
+# Izbirno: ločena proxyja za zaledje in prehod (ima prednost pred mode in url)
+# Sprejme URL proxyja ali "direct" / "system" / "env"; pustite prazno za uporabo zgornjih splošnih nastavitev
+# backend meri na api2.cursor.sh; gateway meri na prehod peskovnika, ki ga vrne EnsureSandBox
+backend = ""
+gateway = ""
+
+# Seznam izjem, ločen z vejico ali podpičjem (domene, .pripona, IP-ji, CIDR, 127.*, <local>)
+no_proxy = "localhost,127.0.0.1,::1"
+'''
+
+[err_invalid_locale]
+other = "nepodprt jezik {{.Value}} (pričakovano \"auto\" ali eden od: {{.Supported}})"
+
+[err_invalid_locale_source]
+other = "neveljaven jezik za {{.Target}}: {{.Value}} (pričakovano \"auto\" ali eden od: {{.Supported}})"
+
+[err_wait_session_uninitialized]
+other = "seja čakanja ni inicializirana."
+
+[turn_timeout_notice]
+other = "Čas čakanja je potekel (oddaljeno opravilo še vedno teče in ni bilo prekinjeno); do zdaj prejet izpis:"
+
+[turn_timeout_hint_nonce]
+other = "Pozneje zaženite grokbot wait --nonce {{.Nonce}}, da nadaljujete pridobivanje rezultatov."
+
+[turn_timeout_hint_no_nonce]
+other = "Pozneje zaženite grokbot wait, grokbot pending ali grokbot tail, da preverite najnovejše stanje in rezultate."
+
+[turn_needs_you_notice]
+other = "Trenutna poteza je začasno ustavljena, čakajo zahteve uporabnika:"
+
+[turn_failure_notice]
+other = "Trenutna poteza ni uspela: {{.Summary}}"
+
+[cmd_config_init_done]
+other = "Zapisana privzeta konfiguracijska datoteka: {{.Path}}"
+
+[config_state_uncreated]
+other = "ni ustvarjena (uporabljajo se privzete vrednosti; zaženite grokbot config init)"
+
+[config_state_loaded]
+other = "naložena"
+
+[config_line_config]
+other = "Konfiguracija  {{.Path}} ({{.State}})"
+
+[config_line_data]
+other = "Podatki        {{.AppDataDir}}"
+
+[config_line_backend]
+other = "Zaledje        {{.BackendURL}}"
+
+[config_line_language]
+other = "Jezik          {{.Locale}}  [{{.Source}}]"
+
+[config_line_log]
+other = "Dnevnik        {{.Level}}  [{{.Source}}]"
+
+[config_line_proxy_mode]
+other = "Način proxy    {{.Mode}}"
+
+[config_line_proxy_backend]
+other = "Proxy zaledja  {{.Proxy}}  [{{.Source}}]"
+
+[config_line_proxy_gateway]
+other = "Proxy prehoda  {{.Proxy}}  [{{.Source}}]"
+
+[unknown]
+other = "neznano"
+
+[whoami_no_email]
+other = "(brez e-pošte)"
+
+[whoami_line_account]
+other = "Račun   {{.Email}}"
+
+[whoami_line_team]
+other = "Ekipa   {{.TeamID}}"
+
+[whoami_line_expires]
+other = "Poteče  {{.Expires}}"
+
+[usage_create]
+other = "uporaba: grokbot create <ime> [opis]"
+
+[cmd_create_done]
+other = "Ustvarjeno {{.Name}}  {{.ID}}"
+
+[box_token_missing]
+other = "manjka"
+
+[box_token_ready]
+other = "prisoten"
+
+[box_line_host]
+other = "Gostitelj  {{.Host}}"
+
+[box_line_state]
+other = "Stanje     {{.State}}"
+
+[box_line_cluster]
+other = "Gruča      {{.Cluster}}"
+
+[box_line_token]
+other = "Žeton      {{.Token}}"
+
+[health_ok]
+other = "Prehod deluje"
+
+[health_unhealthy]
+other = "Prehod ne deluje"
+
+[err_agent_send_missing_from]
+other = "določiti morate bota pošiljatelja z --from <bot-pošiljatelj>."
+
+[err_agent_send_missing_to]
+other = "določiti morate bota prejemnika z --to ali --agent."
+
+[err_agent_send_no_attach]
+other = "priloge niso podprte za sporočila med boti; odstranite --attach."
+
+[err_agent_send_no_quote]
+other = "--quote ni podprt za sporočila med boti."
+
+[err_missing_message_text]
+other = "vnesite besedilo sporočila za pošiljanje."
+
+[err_agent_send_refused]
+other = "zaledje je zavrnilo dostavo sporočila bota: {{.Code}}"
+
+[cmd_agent_send_done]
+other = "Poslano od {{.From}} za {{.To}} ({{.Code}})"
+
+[err_delete_missing_target]
+other = "brisanje zahteva cilj: grokbot delete --agent <ime-ali-id>"
+
+[cmd_delete_done]
+other = "Izbrisano {{.Name}}"
+
+[cmd_stop_done]
+other = "Ustavljeno {{.Name}}"
+
+[cmd_stop_not_running]
+other = "{{.Name}} ne teče"
+
+[err_widget_invalid_option]
+other = "neveljavna možnost; razpoložljive vrednosti: {{.Options}}"
+
+[usage_reply]
+other = "uporaba: grokbot reply <možnost-ali-besedilo>"
+
+[err_reply_submit_failed]
+other = "pošiljanje ni uspelo: {{.Reason}}"
+
+[err_reply_not_accepted]
+other = "pošiljanje ni uspelo: strežnik ni sprejel odgovora."
+
+[cmd_reply_done]
+other = "Odgovorjeno: {{.Value}}"
+
+[err_card_desktop_only]
+other = "to zahtevo za odobritev je treba obravnavati v namizni aplikaciji Grok Bot."
+
+[err_card_missing_request_id]
+other = "tej zahtevi manjka requestId in je ni mogoče poslati."
+
+[err_approval_refused]
+other = "strežnik je zavrnil zahtevo za odobritev: {{.Reason}}"
+
+[err_approval_not_accepted]
+other = "strežnik ni sprejel zahteve za odobritev."
+
+[cmd_allow_done]
+other = "Dovoljeno {{.EntryID}} ({{.Resolution}})"
+
+[cmd_deny_done]
+other = "Zavrnjeno {{.EntryID}} ({{.Resolution}})"
+
+[err_attach_empty_path]
+other = "navedite veljavno pot do datoteke za --attach."
+
+[err_send_empty]
+other = "vnesite besedilo sporočila ali navedite prilogo z --attach."
+
+[err_quote_requires_reply_to]
+other = "--quote je treba uporabiti skupaj z --reply-to."
+
+[err_send_failed_reason]
+other = "pošiljanje sporočila ni uspelo: {{.Reason}}"
+
+[err_send_failed]
+other = "pošiljanje sporočila ni uspelo."
+
+[err_send_unknown_delivery]
+other = "zaledje je vrnilo neznano stanje dostave: {{.Delivery}}"
+
+[err_send_rejected_code]
+other = "strežnik je zavrnil sporočilo: {{.Code}}"
+
+[err_send_rejected]
+other = "strežnik je zavrnil sporočilo."
+
+[err_send_unconfirmed]
+other = "strežnik ni potrdil dostave sporočila."
+
+[cmd_send_done]
+other = "Poslano za {{.Name}}"
+
+[usage_call_backend]
+other = "uporaba: grokbot call --backend <metoda> [--body <JSON>] [--unsafe]"
+
+[usage_call]
+other = "uporaba: grokbot call [--backend] <ukaz> [--body <JSON>] [--unsafe]"
+
+[err_call_unsafe_backend]
+other = "zaledna metoda {{.Name}} spreminja stanje strežnika ali bere občutljive poverilnice; za izvedbo dodajte --unsafe."
+
+[err_call_unsafe_gateway]
+other = "ukaz {{.Name}} spreminja stanje gostitelja ali poverilnice; za izvedbo dodajte --unsafe."
+
+[err_body_invalid_json]
+other = "--body ni veljaven JSON."
+
+[err_body_must_be_object]
+other = "--body mora biti za klice --backend objekt JSON."
+
+[err_flag_empty]
+other = "{{.Flag}} ne sme biti prazno."
+
+[err_canceled]
+other = "opravilo preklicano."
+
+[err_timeout_out_of_range]
+other = "--timeout je zunaj dovoljenega obsega."
+
+[err_unknown_command]
+other = "neznan ukaz: {{.Command}}. Za navodila zaženite grokbot help."
+
+[err_flag_invalid_bool]
+other = "neveljavna vrednost za {{.Flag}}: {{.Value}} (pričakovano: true, false)."
+
+[err_flag_unknown]
+other = "neznana zastavica: {{.Flag}}."
+
+[err_flag_missing_value]
+other = "zastavica {{.Flag}} zahteva vrednost."
+
+[err_flag_positive_int]
+other = "--{{.Flag}} mora biti pozitivno celo število."
+
+[err_flag_positive_float]
+other = "--{{.Flag}} mora biti pozitivno število."
+
+[err_home_dir_unknown]
+other = "ni mogoče določiti domačega imenika uporabnika; pot do konfiguracijske datoteke določite z --config."
+
+[err_config_read]
+other = "ni mogoče prebrati konfiguracijske datoteke {{.Path}}: {{.Err}}"
+
+[err_config_parse]
+other = "razčlenjevanje konfiguracijske datoteke {{.Path}} ni uspelo: {{.Err}}"
+
+[err_config_unknown_keys]
+other = "konfiguracijska datoteka {{.Path}} vsebuje neznane ključe: {{.Keys}}"
+
+[err_config_lang]
+other = "lang: {{.Err}}"
+
+[err_config_log_level]
+other = "log_level: {{.Err}}"
+
+[err_proxy_flag_invalid]
+other = "neveljavna vrednost --proxy: {{.Err}}"
+
+[err_proxy_mode_invalid]
+other = "neveljaven proxy.mode: {{.Value}} (pričakovano: auto, fixed, system, env, direct)"
+
+[err_proxy_url_invalid]
+other = "neveljaven proxy.url: {{.Err}}"
+
+[err_proxy_fixed_requires_url]
+other = "proxy.mode \"fixed\" zahteva proxy.url (ali proxy.backend / proxy.gateway)."
+
+[err_proxy_target_invalid]
+other = "neveljavna vrednost {{.Field}}: {{.Err}}"
+
+[err_config_exists]
+other = "konfiguracijska datoteka že obstaja: {{.Path}} (za prepis dodajte --force)"
+
+[err_config_mkdir]
+other = "ni bilo mogoče ustvariti konfiguracijskega imenika: {{.Err}}"
+
+[err_config_write]
+other = "ni bilo mogoče zapisati konfiguracijske datoteke: {{.Err}}"
+
+[err_log_level_invalid]
+other = "neveljavna raven beleženja {{.Value}} (pričakovano: silent, warn, debug)"
+
+[err_env_debug_invalid]
+other = "neveljavna vrednost GROKBOT_DEBUG: {{.Value}} (pričakovano: 0, 1, true, false, json)"
+
+[err_env_log_level]
+other = "neveljavna vrednost GROKBOT_LOG_LEVEL: {{.Err}}"
+
+[err_flag_log_level]
+other = "neveljavna vrednost --log-level: {{.Err}}"
+
+[err_env_log_format_invalid]
+other = "neveljavna vrednost GROKBOT_LOG_FORMAT: {{.Value}} (pričakovano: text, json)"
+
+[err_proxy_empty]
+other = "URL proxyja je prazen"
+
+[err_proxy_invalid_format]
+other = "neveljavna oblika URL-ja proxyja"
+
+[err_proxy_unsupported_scheme]
+other = "nepodprta shema proxyja {{.Scheme}} (podprto: http, https, socks5, socks5h)"
+
+[err_proxy_missing_host]
+other = "v URL-ju proxyja manjka ime gostitelja"
+
+[err_proxy_env_invalid]
+other = "neveljaven URL proxyja v spremenljivki okolja {{.Var}}: {{.Err}}"
+
+[err_proxy_windows_invalid]
+other = "neveljaven URL sistemskega proxyja Windows: {{.Err}}"
+
+[err_no_agents_available]
+other = "ni razpoložljivih botov; ustvarite bota z grokbot create ali v namizni aplikaciji Grok Bot."
+
+[err_multiple_agents_no_default]
+other = "na voljo je več botov in v namizni aplikaciji ni izbran noben; izberite enega z --agent <ime-ali-id>."
+
+[err_ambiguous_agent_id]
+other = "poizvedbi {{.Query}} ustreza več botov; cilj določite z ID-jem."
+
+[err_ambiguous_agent_exact_or_id]
+other = "poizvedbi {{.Query}} ustreza več botov; navedite polno ime ali ID."
+
+[err_agent_not_found]
+other = "ni najdenega bota, ki bi ustrezal {{.Query}}. Za seznam razpoložljivih botov zaženite grokbot agents."
+
+[agent_state_running]
+other = "teče"
+
+[agent_state_pending]
+other = "čaka"
+
+[agent_state_idle]
+other = "nedejaven"
+
+[agent_badge_group]
+other = "[skupina] "
+
+[agents_empty]
+other = "Ni razpoložljivih sej."
+
+[agent_unnamed]
+other = "(neimenovan)"
+
+[agent_list_row]
+other = "{{.Mark}} {{.Badge}}{{.Name}}\t{{.State}}\tneprebrano {{.Unread}}\t{{.ID}}"
+
+[card_title_widget]
+other = "Izberite možnost"
+
+[card_title_local_tool]
+other = "Dovoljenje za lokalno orodje"
+
+[card_title_auto_review]
+other = "Potrebna je odobritev"
+
+[card_title_desktop]
+other = "Odobritev v namizni aplikaciji"
+
+[card_heading_with_author]
+other = "{{.Index}}. {{.Title}} ({{.Author}})  {{.EntryID}}"
+
+[cards_none]
+other = "Ni čakajočih zahtev."
+
+[err_cards_none]
+other = "ni čakajočih zahtev."
+
+[err_card_not_found]
+other = "vnosa {{.EntryID}} ni bilo mogoče najti."
+
+[err_cards_multiple]
+other = "obstaja več čakajočih zahtev; za izpis zaženite grokbot pending in določite --entry <id>."
+
+[speaker_bot_pair]
+other = "bot {{.From}} -> {{.To}}"
+
+[speaker_from_bot]
+other = "od bota {{.From}}"
+
+[speaker_to_bot]
+other = "za bota {{.To}}"
+
+[speaker_user]
+other = "Uporabnik"
+
+[attachment_unnamed_file]
+other = "neimenovana datoteka"
+
+[attachment_line]
+other = "[priloga] {{.Name}}{{.Dim}}"
+
+[attachment_line_path]
+other = "[priloga] {{.Name}}{{.Dim}}  {{.Path}}"
+
+[attachment_alt_line]
+other = "Opis: {{.Alt}}"
+
+[attachment_unnamed_user]
+other = "neimenovana priloga"
+
+[speaker_notice]
+other = "Sistemsko obvestilo"
+
+[visualization_title]
+other = "[graf] {{.Title}}"
+
+[visualization_empty]
+other = "[graf]"
+
+[widget_replied]
+other = "Odgovorjeno: {{.Answer}}"
+
+[tail_empty]
+other = "(ni sporočil za prikaz)"
+
+[turn_no_new_text]
+other = "(v tej potezi ni novih besedilnih odgovorov)"
+
+[err_use_box_too_many_uploads]
+other = "preveč sočasnih nalaganj; poskusite znova pozneje"
+
+[err_use_box_team_unavailable]
+other = "ekipno okolje ni na voljo"
+
+[err_use_box_computer_unreachable]
+other = "gostitelj ni dosegljiv"
+
+[err_use_box_server_write_failed]
+other = "strežniku ni uspelo zapisati priloge"
+
+[err_attach_refusal_too_large]
+other = "velikost datoteke presega omejitev"
+
+[err_attach_refusal_agent_full]
+other = "shramba za priloge za to sejo je polna"
+
+[err_attach_refusal_expired]
+other = "seja nalaganja je potekla"
+
+[err_attach_refusal_incomplete]
+other = "deli nalaganja niso popolni"
+
+[err_attach_refusal_size_mismatch]
+other = "naložena velikost se ne ujema z navedeno velikostjo"
+
+[err_attach_refusal_not_an_image]
+other = "datoteka ni veljavna slika"
+
+[err_attach_refusal_target_changed]
+other = "ciljna seja se je spremenila"
+
+[err_attach_refusal_unsupported_type]
+other = "nepodprta vrsta datoteke"
+
+[err_error_code]
+other = "koda napake {{.Code}}"
+
+[err_attach_missing_put_url]
+other = "manjka URL za nalaganje v objektno shrambo."
+
+[err_attach_chunks_no_path]
+other = "nalaganje po delih v zaledje ni vrnilo poti priloge."
+
+[err_attach_presign_single]
+other = "ni bilo mogoče pridobiti URL-ja za nalaganje priloge {{.File}}: {{.Err}}"
+
+[err_attach_put_failed]
+other = "nalaganje priloge {{.File}} v objektno shrambo ni uspelo: {{.Err}}"
+
+[err_attach_presign_parts]
+other = "ni bilo mogoče pridobiti URL-jev za večdelno nalaganje priloge {{.File}}: {{.Err}}"
+
+[err_attach_refused]
+other = "zaledje je zavrnilo nalaganje priloge {{.File}}: {{.Reason}}"
+
+[err_attach_missing_part_url]
+other = "zaledje ni vrnilo URL-ja za nalaganje dela {{.Part}} priloge {{.File}}."
+
+[err_attach_put_part_failed]
+other = "nalaganje dela {{.Part}} priloge {{.File}} v objektno shrambo ni uspelo: {{.Err}}"
+
+[err_attach_stat]
+other = "ni mogoče preveriti datoteke priloge {{.Path}}: {{.Err}}"
+
+[err_attach_is_dir]
+other = "pot priloge ne sme biti imenik: {{.Path}}"
+
+[err_attach_too_large]
+other = "datoteka priloge {{.Path}} presega omejitev velikosti 256 MiB."
+
+[err_attach_invalid_name]
+other = "neveljavno ime datoteke priloge: {{.Path}}"
+
+[err_attach_read]
+other = "branje datoteke priloge {{.Path}} ni uspelo: {{.Err}}"
+
+[err_attach_begin]
+other = "začetek nalaganja priloge {{.File}} ni uspel: {{.Err}}"
+
+[err_request_refused]
+other = "zahteva zavrnjena"
+
+[err_attach_chunk_failed]
+other = "nalaganje priloge {{.File}} ni uspelo: {{.Err}}"
+
+[err_attach_unsupported_mode]
+other = "zaledje je vrnilo nepodprt način nalaganja priloge: {{.Mode}}"
+
+[err_attach_403_fallback]
+other = "nalaganje priloge {{.File}} v objektno shrambo je vrnilo HTTP 403, nadomestno nalaganje po delih v zaledje pa ni uspelo: {{.Err}}"
+
+[err_attach_complete]
+other = "dokončanje nalaganja priloge {{.File}} ni uspelo: {{.Err}}"
+
+[err_attach_save_refused]
+other = "zaledje je zavrnilo shranjevanje priloge {{.File}}: {{.Reason}}"
+
+[err_attach_missing_alias]
+other = "zaledje ni vrnilo shranjene poti za prilogo {{.File}}."
+
+[err_response_too_large]
+one = "telo odgovora presega omejitev velikosti ({{.Limit}} bajt)."
+two = "telo odgovora presega omejitev velikosti ({{.Limit}} bajta)."
+few = "telo odgovora presega omejitev velikosti ({{.Limit}} bajti)."
+other = "telo odgovora presega omejitev velikosti ({{.Limit}} bajtov)."
+
+[err_server_refused]
+other = "strežnik je zavrnil zahtevo"
+
+[err_colon_prefix]
+other = "{{.Prefix}}: "
+
+[err_request_failed_prefix]
+other = "zahteva za {{.Target}} ni uspela: "
+
+[err_prefix_read_response]
+other = "{{.Prefix}}: branje odgovora ni uspelo: "
+
+[err_read_response_prefix]
+other = "branje odgovora od {{.Target}} ni uspelo: "
+
+[err_connect_host_prefix]
+other = "ni mogoče vzpostaviti povezave z gostiteljem Grok Bot"
+
+[err_target_failed_detail]
+other = "{{.Target}} ni uspelo: {{.Detail}}"
+
+[err_request_failed_simple]
+other = "zahteva za {{.Target}} ni uspela"
+
+[err_host_connect_detail]
+other = "ni mogoče vzpostaviti povezave z gostiteljem Grok Bot: {{.Detail}}"
+
+[err_missing_gateway_url]
+other = "zaledje ni vrnilo URL-ja prehoda Grok Bot."
+
+[box_invalid_host]
+other = "(neveljaven gostitelj)"
+
+[err_stream_frame_too_large]
+other = "okvir toka zaledja presega omejitev velikosti."
+
+[err_stream_unsupported_flags]
+other = "tok zaledja vsebuje nepodprte zastavice okvira: 0x{{.Flags}}"
+
+[err_stream_decompress]
+other = "razširjanje okvira toka zaledja ni uspelo: {{.Err}}"
+
+[err_stream_decompress_read]
+other = "branje razširjenega okvira toka zaledja ni uspelo: {{.Err}}"
+
+[err_stream_decompress_verify]
+other = "preverjanje razširjenega okvira toka zaledja ni uspelo: {{.Err}}"
+
+[err_stream_json_parse]
+other = "razčlenjevanje JSON v okviru toka zaledja ni uspelo: {{.Err}}"
+
+[err_missing_backend_params]
+other = "manjkajo parametri povezave z zaledjem."
+
+[err_missing_watch_agent_ids]
+other = "manjkajo ID-ji ciljnih sej za spremljanje."
+
+[err_connect_prefix]
+other = "povezava s ciljem {{.Target}} ni uspela: "
+
+[err_connect_detail]
+other = "povezava s ciljem {{.Target}} ni uspela: {{.Detail}}"
+
+[err_stream_stalled]
+other = "tok dogodkov zaledja se je ustavil; ponovno povezovanje."
+
+[err_sse_connect_http]
+other = "povezava na /events ni uspela (HTTP {{.Status}}): {{.Detail}}"
+
+[err_sse_event_too_large]
+one = "dogodek SSE prehoda presega omejitev velikosti ({{.Limit}} bajt)."
+two = "dogodek SSE prehoda presega omejitev velikosti ({{.Limit}} bajta)."
+few = "dogodek SSE prehoda presega omejitev velikosti ({{.Limit}} bajti)."
+other = "dogodek SSE prehoda presega omejitev velikosti ({{.Limit}} bajtov)."
+
+[card_desktop_fallback_detail]
+other = "To zahtevo je treba obravnavati v namizni aplikaciji Grok Bot."
+
+[turn_failure_default]
+other = "Poteza ni uspela."
+
+[err_base64_empty]
+other = "prazna vsebina"
+
+[err_base64_decode]
+other = "dekodiranje Base64 ni uspelo"
+
+[err_no_gateway_or_backend]
+other = "ni razpoložljive povezave s prehodom ali zaledjem."
+
+[err_delete_no_gateway]
+other = "brisanje {{.Name}} ni uspelo: ni mogoče doseči prehoda peskovnika za odstranitev lokalnega zapisa."
+
+[err_delete_gateway_refused]
+other = "brisanje {{.Name}} ni uspelo: prehod je zavrnil zahtevo za brisanje."
+
+[err_delete_failed_err]
+other = "brisanje {{.Name}} ni uspelo: {{.Err}}"
+
+[err_delete_still_present]
+other = "brisanje {{.Name}} ni uspelo: bot je še vedno na seznamu."
+
+[err_secrets_plaintext]
+other = "zavrnitev branja nešifrirane oblike poverilnic."
+
+[err_secrets_invalid_scope]
+other = "neveljavna oblika obsega poverilnic."
+
+[err_secrets_missing_decryptor]
+other = "manjka lokalni dešifrirnik poverilnic."
+
+[err_secrets_unsupported_file_key]
+other = "poverilnice so vezane na nepodprt ključ datoteke."
+
+[err_secrets_missing_encryptor]
+other = "manjka lokalni šifrirnik poverilnic."
+
+[err_secrets_missing_field]
+other = "manjka šifrirano polje poverilnic"
+
+[err_secrets_unsupported_version]
+other = "nepodprta različica lokalnih poverilnic Grok Bot."
+
+[err_secrets_parse_accounts]
+other = "ni mogoče razčleniti podatkov računa Grok Bot; znova se prijavite v namizni aplikaciji."
+
+[err_secrets_not_found]
+other = "podatki za prijavo Grok Bot niso najdeni; najprej se prijavite v namizni aplikaciji."
+
+[err_secrets_read]
+other = "ni mogoče prebrati podatkov za prijavo Grok Bot: {{.Err}}"
+
+[err_secrets_invalid_format]
+other = "neveljavna oblika podatkov za prijavo Grok Bot."
+
+[err_secrets_no_active_account]
+other = "noben račun Grok Bot ni prijavljen; najprej se prijavite v namizni aplikaciji."
+
+[err_secrets_writeback_missing]
+other = "lokalna datoteka s poverilnicami ne obstaja več; povratni zapis osveženega žetona preskočen."
+
+[err_secrets_writeback_read]
+other = "ni mogoče prebrati lokalne datoteke s poverilnicami; povratni zapis osveženega žetona preskočen: {{.Err}}"
+
+[err_secrets_writeback_format]
+other = "neveljavna oblika lokalne datoteke s poverilnicami; povratni zapis osveženega žetona preskočen."
+
+[err_secrets_writeback_account_removed]
+other = "trenutni račun je bil odstranjen iz lokalnih poverilnic; povratni zapis osveženega žetona preskočen."
+
+[err_secrets_writeback_multi_account]
+other = "lokalne poverilnice so preklopile na večračunsko obliko; povratni zapis osveženega žetona preskočen."
+
+[err_secrets_missing_path]
+other = "manjka pot do lokalne datoteke s poverilnicami."
+
+[err_session_missing]
+other = "manjka seja prijave."
+
+[err_session_expired]
+other = "seja je potekla; odprite namizno aplikacijo Grok Bot in se znova prijavite."
+
+[err_session_dpop]
+other = "osvežitveni žeton je zaščiten z namiznim DPoP in je potekel; odprite namizno aplikacijo Grok Bot za osvežitev seje."
+
+[err_session_no_refresh_token]
+other = "seja nima osvežitvenega žetona; odprite namizno aplikacijo Grok Bot in se znova prijavite."
+
+[err_refresh_request_prefix]
+other = "zahteva za osvežitev žetona ni uspela: "
+
+[err_refresh_read_prefix]
+other = "branje odgovora osvežitve žetona ni uspelo: "
+
+[err_refresh_http_failed]
+other = "seja je potekla in osvežitev žetona ni uspela (HTTP {{.Status}}); odprite namizno aplikacijo Grok Bot in se znova prijavite."
+
+[err_refresh_invalid_response]
+other = "osvežitev žetona je vrnila nerazčlenljiv odgovor; odprite namizno aplikacijo Grok Bot in se znova prijavite."
+
+[err_refresh_revoked]
+other = "strežnik je preklical sejo; odprite namizno aplikacijo Grok Bot in se znova prijavite."
+
+[err_refresh_missing_access]
+other = "odgovor osvežitve žetona ni vseboval novega dostopnega žetona; odprite namizno aplikacijo Grok Bot in se znova prijavite."
+
+[platform_macos_keychain]
+other = "Zbirka ključev macOS"
+
+[err_platform_unsupported_appdata]
+other = "samodejno iskanje podatkovnega imenika Grok Bot na tej platformi ni podprto; v konfiguraciji nastavite app_data_dir."
+
+[err_platform_unsupported_secrets]
+other = "branje šifriranih lokalnih poverilnic Grok Bot na tej platformi ni podprto."
+
+[err_platform_dpapi_empty_key]
+other = "lokalni šifrirni ključ Grok Bot je prazen."
+
+[err_platform_dpapi_unprotect]
+other = "trenutni uporabnik Windows ne more dešifrirati lokalnega ključa Grok Bot prek DPAPI; zaženite z istim računom Windows, s katerim ste prijavljeni v Grok Bot."
+
+[err_platform_key_length]
+other = "nepričakovana dolžina lokalnega ključa Grok Bot."
+
+[err_platform_windows_appdata]
+other = "ni mogoče najti podatkovnega imenika Grok Bot: nista nastavljena niti APPDATA niti domači imenik uporabnika."
+
+[err_platform_darwin_appdata]
+other = "ni mogoče najti podatkovnega imenika Grok Bot: domači imenik uporabnika ni znan."
+
+[err_platform_linux_appdata]
+other = "ni mogoče najti podatkovnega imenika Grok Bot: nista nastavljena niti XDG_CONFIG_HOME niti domači imenik uporabnika."
+
+[err_platform_missing_dpapi]
+other = "manjka funkcija za dešifriranje Windows DPAPI."
+
+[err_platform_read_local_state]
+other = "ni mogoče prebrati datoteke Local State aplikacije Grok Bot: {{.Err}}"
+
+[err_platform_missing_encrypted_key]
+other = "v datoteki Local State aplikacije Grok Bot manjka šifrirani ključ."
+
+[err_platform_bad_key_base64]
+other = "neveljavna oblika Base64 v šifriranem ključu Grok Bot."
+
+[err_platform_unsupported_key_format]
+other = "nepodprta oblika šifriranja ključa Grok Bot (pričakovano DPAPI)."
+
+[err_platform_cred_base64]
+other = "dekodiranje poverilnic iz Base64 ni uspelo."
+
+[err_platform_cred_v10]
+other = "poverilnice ne ustrezajo pričakovani obliki šifriranja v10."
+
+[err_platform_cred_gcm]
+other = "dešifriranje poverilnic z AES-256-GCM ni uspelo."
+
+[err_platform_missing_keyring_reader]
+other = "manjka bralnik sistemske zbirke ključev."
+
+[err_platform_keyring_empty]
+other = "sistemska zbirka ključev je vrnila prazno geslo."
+
+[err_platform_cred_format]
+other = "poverilnice ne ustrezajo pričakovani obliki šifriranja."
+
+[err_platform_cred_length]
+other = "neveljavna dolžina šifriranega besedila poverilnic."
+
+[err_platform_cred_cbc_utf8]
+other = "neveljaven dešifrirani izpis poverilnic AES-128-CBC."
+
+[err_platform_cred_cbc]
+other = "dešifriranje poverilnic z AES-128-CBC ni uspelo."
+
+[err_platform_keyring_timeout]
+other = "potekla je časovna omejitev pri branju šifrirnega gesla Grok Bot iz {{.Source}}."
+
+[err_platform_keyring_missing_tool]
+other = "orodje {{.Tool}} ni bilo najdeno; ni mogoče prebrati šifrirnega gesla Grok Bot iz {{.Source}}."
+
+[err_platform_keyring_read]
+other = "branje šifrirnega gesla Grok Bot iz {{.Source}} ni uspelo; preverite, ali ste prijavljeni v Grok Bot in je zbirka ključev odklenjena."
+
+[err_platform_keyring_not_found]
+other = "šifrirno geslo Grok Bot ni bilo najdeno v {{.Source}}."
+
+[asar_meeting_join_consent_notice]
+other = "Preden dodate Bota na sestanek, se vedno posvetujte z udeleženci. Udeleženci vidijo, da Bot ustvarja prepis."
+
+[asar_card_title_meeting]
+other = "Najprej se posvetujte z udeleženci"
+
+[asar_approval_sensitive_action]
+other = "Občutljivo dejanje"
+
+[asar_mcp_desc_with_server]
+other = "{{.Description}} s storitvijo {{.ServerDisplayName}}"
+
+[asar_mcp_server_tool_dest]
+other = "Uporabi orodje {{.ToolName}} storitve {{.ServerDisplayName}} za {{.DestinationHint}}"
+
+[asar_mcp_server_tool]
+other = "Uporabi orodje {{.ToolName}} storitve {{.ServerDisplayName}}"
+
+[asar_mcp_tool_dest]
+other = "Uporabi orodje {{.ToolName}} povezane storitve za {{.DestinationHint}}"
+
+[asar_mcp_tool]
+other = "Uporabi orodje {{.ToolName}} povezane storitve"
+
+[asar_mcp_server]
+other = "Uporabi storitev {{.ServerDisplayName}}"
+
+[asar_mcp_default]
+other = "Uporabi povezano storitev"
+
+[asar_shell_host_desc_wd]
+other = "{{.Description}} na vašem lokalnem računalniku v mapi {{.WorkingDirectory}}"
+
+[asar_shell_host_desc]
+other = "{{.Description}} na vašem lokalnem računalniku"
+
+[asar_shell_host_wd]
+other = "Zaženi ukaz na vašem lokalnem računalniku v mapi {{.WorkingDirectory}}"
+
+[asar_shell_host]
+other = "Zaženi ukaz na vašem lokalnem računalniku"
+
+[asar_shell_box_desc_wd]
+other = "{{.Description}} na računalniku Grok Bota v mapi {{.WorkingDirectory}}"
+
+[asar_shell_box_desc]
+other = "{{.Description}} na računalniku Grok Bota"
+
+[asar_shell_box_wd]
+other = "Zaženi ukaz na računalniku Grok Bota v mapi {{.WorkingDirectory}}"
+
+[asar_shell_box]
+other = "Zaženi ukaz na računalniku Grok Bota"
+
+[asar_phone_call]
+other = "Opravi telefonski klic: {{.Destination}}"
+
+[asar_phone_call_context]
+other = "Deli kontekst s klicem"
+
+[asar_meeting_schedule]
+other = "Načrtuj sestanek {{.Meeting}}"
+
+[asar_meeting_join]
+other = "Pridruži se sestanku {{.Meeting}}"
+
+[asar_meeting_instruction]
+other = "Shrani navodilo za sestanek {{.Meeting}}: „{{.Instruction}}“"
+
+[asar_approval_needed]
+other = "Potrebna je odobritev: {{.Resolved}}"
+
+[asar_approval_claim_email]
+other = "Za prevzem naslova {{.Address}} je potrebna odobritev"
+
+[asar_card_cookie_origin]
+other = "Bot želi uporabiti vaše obstoječe prijave"
+
+[asar_card_connector_grant]
+other = "Tokrat dovoli povezovalnik {{.Connector}}"
+
+[asar_card_virtual_card]
+other = "Odobri kartico za trgovca {{.MerchantName}}"
+
+[asar_card_publish_proposal]
+other = "Želite objaviti {{.Slug}}?"
+
+[asar_card_x_money]
+other = "Odobrite v aplikaciji X"
+
+[asar_card_wallet_shop]
+other = "Odobri v aplikaciji Shop"
+
+[asar_card_credential_request_default]
+other = "Zahteva za dostop do storitve 1Password"

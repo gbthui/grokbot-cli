@@ -1,0 +1,980 @@
+[list_separator]
+other = ", "
+
+[help_usage]
+other = '''grokbot — klient CLI korzystający z lokalnej sesji aplikacji desktopowej Grok Bot
+
+Użycie
+  grokbot whoami
+  grokbot config [init [--force] | path]
+  grokbot box
+  grokbot agents
+  grokbot create <nazwa> [opis]
+  grokbot delete --agent <nazwa-lub-id>
+  grokbot send [--agent <nazwa-lub-id>] [--from <bot-nadawca> [--to <bot-odbiorca>]] [--attach <ścieżka-pliku>]... [--reply-to <id-wpisu> [--quote <cytat>]] [--wait] [--timeout <sekundy>] [<wiadomość>]
+  grokbot agent-send --from <bot-nadawca> --to <bot-odbiorca> [--reply-to <id-wpisu>] [--wait] [--timeout <sekundy>] <wiadomość>
+  grokbot wait [--agent <nazwa-lub-id>] [--nonce <nonce>] [--timeout <sekundy>]
+  grokbot tail [--agent <nazwa-lub-id>] [--limit <liczba>]
+  grokbot stop [--agent <nazwa-lub-id>]
+  grokbot pending [--agent <nazwa-lub-id>]
+  grokbot reply [--agent <nazwa-lub-id>] [--entry <id-wpisu>] [--wait] [--timeout <sekundy>] <opcja-lub-tekst>
+  grokbot allow [--agent <nazwa-lub-id>] [--entry <id-wpisu>] [--always] [--wait] [--timeout <sekundy>]
+  grokbot deny [--agent <nazwa-lub-id>] [--entry <id-wpisu>] [--wait] [--timeout <sekundy>]
+  grokbot health
+  grokbot call [--backend] <polecenie> [--body <JSON>] [--unsafe]
+
+Opcje globalne
+  --config <ścieżka>    Ścieżka do pliku konfiguracyjnego TOML (domyślnie ~/.grokbot/config.toml lub GROKBOT_CONFIG)
+  --proxy <proxy>       Nadpisanie proxy dla tego polecenia (http://127.0.0.1:10808, socks5://127.0.0.1:10808, direct, system, env, auto)
+  --lang <język>        Język interfejsu (np. en, zh-CN, ja, auto; także GROKBOT_LANG lub config.toml)
+  --debug               Zapis logów debugowania na stderr (także GROKBOT_DEBUG; z --json lub GROKBOT_LOG_FORMAT=json wypisuje JSONL)
+  --log-level <poziom>  Poziom logowania (silent, warn, debug; także GROKBOT_LOG_LEVEL lub config.toml)
+  --json                Wyjście w formacie JSON
+
+Uwagi
+  Dane uwierzytelniające są odczytywane z lokalnie zalogowanej aplikacji Grok Bot; tokeny dostępu nigdy nie są wypisywane.
+  agents i create obsługują aliasy list oraz new.
+  Sesja oznaczona * to bot ostatnio wybrany w aplikacji desktopowej; docelowego bota wskaż przez --agent (lub -a).
+  --wait czeka na zakończenie bieżącej tury (domyślnie --timeout 180s); jeśli pojawią się oczekujące opcje lub karty zatwierdzenia, kończy wcześniej i je wypisuje.
+  allow domyślnie zatwierdza tylko tę akcję; dodaj --always, aby zezwalać na podobne akcje na stałe; deny odrzuca tę akcję.
+'''
+
+[template_config]
+other = '''# Plik konfiguracyjny Grok Bot CLI
+# Domyślna ścieżka: ~/.grokbot/config.toml
+# Można też ustawić przez --config <ścieżka> lub zmienną środowiskową GROKBOT_CONFIG
+
+# Katalog danych aplikacji desktopowej Grok Bot (pozostaw puste, aby użyć domyślnego dla systemu: Windows %APPDATA%\Grok Bot, macOS ~/Library/Application Support/Grok Bot, Linux $XDG_CONFIG_HOME/Grok Bot lub ~/.config/Grok Bot)
+app_data_dir = ""
+
+# Adres URL punktu końcowego Connect RPC backendu
+backend_url = "https://api2.cursor.sh"
+
+# Język interfejsu: pozostaw puste lub ustaw "auto", aby użyć języka systemu (w razie braku obsługi używa "en")
+# Można też nadpisać przez --lang <język> lub zmienną środowiskową GROKBOT_LANG
+lang = ""
+
+# Poziom logowania: pusta wartość oznacza domyślnie "warn" w kompilacjach release i "debug" w kompilacjach debug
+# Wartości: "silent" (brak logów), "warn" (zastępcze ścieżki, brakująca treść, błędy zapisu oraz limity czasu/błędy oczekiwania), "debug" (szczegóły żądań i strumieni)
+# Można też nadpisać przez --debug, --log-level <poziom> lub GROKBOT_DEBUG / GROKBOT_LOG_LEVEL (format: GROKBOT_LOG_FORMAT=text|json)
+log_level = ""
+
+[proxy]
+# Tryb proxy:
+#   "auto"   - Użyj poniższego url, jeśli ustawiono; w przeciwnym razie sprawdź HTTPS_PROXY / ALL_PROXY / HTTP_PROXY, proxy systemowe Windows oraz popularne lokalne porty proxy (domyślnie)
+#   "fixed"  - Zawsze używaj poniższego url (lub oddzielnych nadpisań backend / gateway)
+#   "system" - Odczytuj wyłącznie proxy systemowe Windows (HKCU Internet Settings)
+#   "env"    - Używaj wyłącznie zmiennych środowiskowych HTTPS_PROXY / ALL_PROXY / HTTP_PROXY / NO_PROXY
+#   "direct" - Łącz się bezpośrednio bez proxy
+mode = "auto"
+
+# Ogólny adres URL proxy; obsługuje http://, https://, socks5://, socks5h://
+# Przykład: "http://127.0.0.1:10808" lub "socks5://127.0.0.1:10808"
+url = ""
+
+# Opcjonalnie: oddzielne proxy dla backendu i bramy (ma pierwszeństwo przed mode i url)
+# Akceptuje adres URL proxy albo "direct" / "system" / "env"; pozostaw puste, aby użyć ustawień ogólnych powyżej
+# backend wskazuje na api2.cursor.sh; gateway wskazuje na bramę sandboxa zwróconą przez EnsureSandBox
+backend = ""
+gateway = ""
+
+# Lista wykluczeń rozdzielona przecinkami lub średnikami (domeny, .sufiks, adresy IP, CIDR, 127.*, <local>)
+no_proxy = "localhost,127.0.0.1,::1"
+'''
+
+[err_invalid_locale]
+other = "nieobsługiwany język {{.Value}} (oczekiwano \"auto\" lub jeden z: {{.Supported}})"
+
+[err_invalid_locale_source]
+other = "nieprawidłowy język dla {{.Target}}: {{.Value}} (oczekiwano \"auto\" lub jeden z: {{.Supported}})"
+
+[err_wait_session_uninitialized]
+other = "sesja oczekiwania nie jest zainicjalizowana."
+
+[turn_timeout_notice]
+other = "Przekroczono limit czasu oczekiwania (zdalne zadanie nadal działa i nie zostało przerwane); dotychczas odebrane wyjście:"
+
+[turn_timeout_hint_nonce]
+other = "Uruchom później grokbot wait --nonce {{.Nonce}}, aby kontynuować pobieranie wyników."
+
+[turn_timeout_hint_no_nonce]
+other = "Uruchom później grokbot wait, grokbot pending lub grokbot tail, aby sprawdzić najnowszy stan i wyniki."
+
+[turn_needs_you_notice]
+other = "Bieżąca tura została wstrzymana, oczekujące żądania użytkownika:"
+
+[turn_failure_notice]
+other = "Bieżąca tura zakończyła się niepowodzeniem: {{.Summary}}"
+
+[cmd_config_init_done]
+other = "Zapisano domyślny plik konfiguracyjny: {{.Path}}"
+
+[config_state_uncreated]
+other = "nieutworzony (używane są ustawienia domyślne; uruchom grokbot config init, aby wygenerować)"
+
+[config_state_loaded]
+other = "wczytany"
+
+[config_line_config]
+other = "Konfiguracja    {{.Path}} ({{.State}})"
+
+[config_line_data]
+other = "Dane            {{.AppDataDir}}"
+
+[config_line_backend]
+other = "Backend         {{.BackendURL}}"
+
+[config_line_language]
+other = "Język           {{.Locale}}  [{{.Source}}]"
+
+[config_line_log]
+other = "Logi            {{.Level}}  [{{.Source}}]"
+
+[config_line_proxy_mode]
+other = "Tryb proxy      {{.Mode}}"
+
+[config_line_proxy_backend]
+other = "Proxy backendu  {{.Proxy}}  [{{.Source}}]"
+
+[config_line_proxy_gateway]
+other = "Proxy bramy     {{.Proxy}}  [{{.Source}}]"
+
+[unknown]
+other = "nieznane"
+
+[whoami_no_email]
+other = "(brak adresu e-mail)"
+
+[whoami_line_account]
+other = "Konto   {{.Email}}"
+
+[whoami_line_team]
+other = "Zespół  {{.TeamID}}"
+
+[whoami_line_expires]
+other = "Wygasa  {{.Expires}}"
+
+[usage_create]
+other = "użycie: grokbot create <nazwa> [opis]"
+
+[cmd_create_done]
+other = "Utworzono {{.Name}}  {{.ID}}"
+
+[box_token_missing]
+other = "brak"
+
+[box_token_ready]
+other = "obecny"
+
+[box_line_host]
+other = "Host     {{.Host}}"
+
+[box_line_state]
+other = "Stan     {{.State}}"
+
+[box_line_cluster]
+other = "Klaster  {{.Cluster}}"
+
+[box_line_token]
+other = "Token    {{.Token}}"
+
+[health_ok]
+other = "Brama działa prawidłowo"
+
+[health_unhealthy]
+other = "Brama nie działa prawidłowo"
+
+[err_agent_send_missing_from]
+other = "należy wskazać bota nadawcę za pomocą --from <bot-nadawca>."
+
+[err_agent_send_missing_to]
+other = "należy wskazać bota odbiorcę za pomocą --to lub --agent."
+
+[err_agent_send_no_attach]
+other = "załączniki nie są obsługiwane w wiadomościach między botami; usuń --attach."
+
+[err_agent_send_no_quote]
+other = "--quote nie jest obsługiwane w wiadomościach między botami."
+
+[err_missing_message_text]
+other = "podaj treść wiadomości do wysłania."
+
+[err_agent_send_refused]
+other = "backend odrzucił dostarczenie wiadomości bota: {{.Code}}"
+
+[cmd_agent_send_done]
+other = "Wysłano od {{.From}} do {{.To}} ({{.Code}})"
+
+[err_delete_missing_target]
+other = "usunięcie wymaga wskazania celu: grokbot delete --agent <nazwa-lub-id>"
+
+[cmd_delete_done]
+other = "Usunięto {{.Name}}"
+
+[cmd_stop_done]
+other = "Zatrzymano {{.Name}}"
+
+[cmd_stop_not_running]
+other = "{{.Name}} nie jest uruchomiony"
+
+[err_widget_invalid_option]
+other = "nieprawidłowa opcja; dostępne wartości: {{.Options}}"
+
+[usage_reply]
+other = "użycie: grokbot reply <opcja-lub-tekst>"
+
+[err_reply_submit_failed]
+other = "wysyłanie nie powiodło się: {{.Reason}}"
+
+[err_reply_not_accepted]
+other = "wysyłanie nie powiodło się: serwer nie zaakceptował odpowiedzi."
+
+[cmd_reply_done]
+other = "Odpowiedziano: {{.Value}}"
+
+[err_card_desktop_only]
+other = "to żądanie zatwierdzenia należy obsłużyć w aplikacji desktopowej Grok Bot."
+
+[err_card_missing_request_id]
+other = "to żądanie nie ma pola requestId i nie można go wysłać."
+
+[err_approval_refused]
+other = "serwer odrzucił żądanie zatwierdzenia: {{.Reason}}"
+
+[err_approval_not_accepted]
+other = "serwer nie zaakceptował żądania zatwierdzenia."
+
+[cmd_allow_done]
+other = "Zezwolono {{.EntryID}} ({{.Resolution}})"
+
+[cmd_deny_done]
+other = "Odrzucono {{.EntryID}} ({{.Resolution}})"
+
+[err_attach_empty_path]
+other = "podaj prawidłową ścieżkę pliku dla --attach."
+
+[err_send_empty]
+other = "podaj treść wiadomości lub wskaż załącznik przez --attach."
+
+[err_quote_requires_reply_to]
+other = "--quote można używać wyłącznie z --reply-to."
+
+[err_send_failed_reason]
+other = "nie udało się wysłać wiadomości: {{.Reason}}"
+
+[err_send_failed]
+other = "nie udało się wysłać wiadomości."
+
+[err_send_unknown_delivery]
+other = "backend zwrócił nieznany status dostarczenia: {{.Delivery}}"
+
+[err_send_rejected_code]
+other = "serwer odrzucił wiadomość: {{.Code}}"
+
+[err_send_rejected]
+other = "serwer odrzucił wiadomość."
+
+[err_send_unconfirmed]
+other = "serwer nie potwierdził dostarczenia wiadomości."
+
+[cmd_send_done]
+other = "Wysłano do {{.Name}}"
+
+[usage_call_backend]
+other = "użycie: grokbot call --backend <metoda> [--body <JSON>] [--unsafe]"
+
+[usage_call]
+other = "użycie: grokbot call [--backend] <polecenie> [--body <JSON>] [--unsafe]"
+
+[err_call_unsafe_backend]
+other = "metoda backendu {{.Name}} modyfikuje stan serwera lub odczytuje wrażliwe dane uwierzytelniające; dodaj --unsafe, aby wykonać."
+
+[err_call_unsafe_gateway]
+other = "polecenie {{.Name}} modyfikuje stan hosta lub dane uwierzytelniające; dodaj --unsafe, aby wykonać."
+
+[err_body_invalid_json]
+other = "--body nie jest prawidłowym JSON-em."
+
+[err_body_must_be_object]
+other = "--body dla wywołań --backend musi być obiektem JSON."
+
+[err_flag_empty]
+other = "{{.Flag}} nie może być puste."
+
+[err_canceled]
+other = "operacja anulowana."
+
+[err_timeout_out_of_range]
+other = "--timeout jest poza dopuszczalnym zakresem."
+
+[err_unknown_command]
+other = "nieznane polecenie: {{.Command}}. Uruchom grokbot help, aby zobaczyć składnię."
+
+[err_flag_invalid_bool]
+other = "nieprawidłowa wartość dla {{.Flag}}: {{.Value}} (oczekiwano: true, false)."
+
+[err_flag_unknown]
+other = "nieznana flaga: {{.Flag}}."
+
+[err_flag_missing_value]
+other = "flaga {{.Flag}} wymaga podania wartości."
+
+[err_flag_positive_int]
+other = "--{{.Flag}} musi być dodatnią liczbą całkowitą."
+
+[err_flag_positive_float]
+other = "--{{.Flag}} musi być liczbą dodatnią."
+
+[err_home_dir_unknown]
+other = "nie można ustalić katalogu domowego użytkownika; wskaż ścieżkę pliku konfiguracyjnego przez --config."
+
+[err_config_read]
+other = "nie można odczytać pliku konfiguracyjnego {{.Path}}: {{.Err}}"
+
+[err_config_parse]
+other = "nie udało się przeanalizować pliku konfiguracyjnego {{.Path}}: {{.Err}}"
+
+[err_config_unknown_keys]
+other = "plik konfiguracyjny {{.Path}} zawiera nieznane klucze: {{.Keys}}"
+
+[err_config_lang]
+other = "lang: {{.Err}}"
+
+[err_config_log_level]
+other = "log_level: {{.Err}}"
+
+[err_proxy_flag_invalid]
+other = "nieprawidłowa wartość --proxy: {{.Err}}"
+
+[err_proxy_mode_invalid]
+other = "nieprawidłowy proxy.mode: {{.Value}} (oczekiwano: auto, fixed, system, env, direct)"
+
+[err_proxy_url_invalid]
+other = "nieprawidłowy proxy.url: {{.Err}}"
+
+[err_proxy_fixed_requires_url]
+other = "proxy.mode \"fixed\" wymaga ustawienia proxy.url (lub proxy.backend / proxy.gateway)."
+
+[err_proxy_target_invalid]
+other = "nieprawidłowa wartość {{.Field}}: {{.Err}}"
+
+[err_config_exists]
+other = "plik konfiguracyjny już istnieje: {{.Path}} (użyj --force, aby nadpisać)"
+
+[err_config_mkdir]
+other = "nie udało się utworzyć katalogu konfiguracji: {{.Err}}"
+
+[err_config_write]
+other = "nie udało się zapisać pliku konfiguracyjnego: {{.Err}}"
+
+[err_log_level_invalid]
+other = "nieprawidłowy poziom logowania {{.Value}} (oczekiwano: silent, warn, debug)"
+
+[err_env_debug_invalid]
+other = "nieprawidłowa wartość GROKBOT_DEBUG: {{.Value}} (oczekiwano: 0, 1, true, false, json)"
+
+[err_env_log_level]
+other = "nieprawidłowa wartość GROKBOT_LOG_LEVEL: {{.Err}}"
+
+[err_flag_log_level]
+other = "nieprawidłowa wartość --log-level: {{.Err}}"
+
+[err_env_log_format_invalid]
+other = "nieprawidłowa wartość GROKBOT_LOG_FORMAT: {{.Value}} (oczekiwano: text, json)"
+
+[err_proxy_empty]
+other = "adres URL proxy jest pusty"
+
+[err_proxy_invalid_format]
+other = "nieprawidłowy format adresu URL proxy"
+
+[err_proxy_unsupported_scheme]
+other = "nieobsługiwany schemat proxy {{.Scheme}} (obsługiwane: http, https, socks5, socks5h)"
+
+[err_proxy_missing_host]
+other = "w adresie URL proxy brakuje nazwy hosta"
+
+[err_proxy_env_invalid]
+other = "nieprawidłowy adres URL proxy w zmiennej środowiskowej {{.Var}}: {{.Err}}"
+
+[err_proxy_windows_invalid]
+other = "nieprawidłowy adres URL systemowego proxy Windows: {{.Err}}"
+
+[err_no_agents_available]
+other = "brak dostępnych botów; utwórz bota poleceniem grokbot create lub w aplikacji desktopowej Grok Bot."
+
+[err_multiple_agents_no_default]
+other = "dostępnych jest wiele botów i żaden nie jest wybrany w aplikacji desktopowej; wskaż jednego przez --agent <nazwa-lub-id>."
+
+[err_ambiguous_agent_id]
+other = "do zapytania {{.Query}} pasuje wiele botów; wskaż cel przez ID."
+
+[err_ambiguous_agent_exact_or_id]
+other = "do zapytania {{.Query}} pasuje wiele botów; podaj pełną nazwę lub ID."
+
+[err_agent_not_found]
+other = "nie znaleziono bota pasującego do {{.Query}}. Uruchom grokbot agents, aby wyświetlić listę dostępnych botów."
+
+[agent_state_running]
+other = "działa"
+
+[agent_state_pending]
+other = "oczekuje"
+
+[agent_state_idle]
+other = "bezczynny"
+
+[agent_badge_group]
+other = "[grupa] "
+
+[agents_empty]
+other = "Brak dostępnych sesji."
+
+[agent_unnamed]
+other = "(bez nazwy)"
+
+[agent_list_row]
+other = "{{.Mark}} {{.Badge}}{{.Name}}\t{{.State}}\tnieprzeczytane {{.Unread}}\t{{.ID}}"
+
+[card_title_widget]
+other = "Wybierz opcję"
+
+[card_title_local_tool]
+other = "Uprawnienia lokalnego narzędzia"
+
+[card_title_auto_review]
+other = "Wymagane zatwierdzenie"
+
+[card_title_desktop]
+other = "Zatwierdzenie w aplikacji desktopowej"
+
+[card_heading_with_author]
+other = "{{.Index}}. {{.Title}} ({{.Author}})  {{.EntryID}}"
+
+[cards_none]
+other = "Brak oczekujących żądań."
+
+[err_cards_none]
+other = "brak oczekujących żądań."
+
+[err_card_not_found]
+other = "nie znaleziono wpisu {{.EntryID}}."
+
+[err_cards_multiple]
+other = "istnieje wiele oczekujących żądań; uruchom grokbot pending, aby je wyświetlić, i wskaż --entry <id>."
+
+[speaker_bot_pair]
+other = "bot {{.From}} -> {{.To}}"
+
+[speaker_from_bot]
+other = "od bota {{.From}}"
+
+[speaker_to_bot]
+other = "do bota {{.To}}"
+
+[speaker_user]
+other = "Użytkownik"
+
+[attachment_unnamed_file]
+other = "plik bez nazwy"
+
+[attachment_line]
+other = "[załącznik] {{.Name}}{{.Dim}}"
+
+[attachment_line_path]
+other = "[załącznik] {{.Name}}{{.Dim}}  {{.Path}}"
+
+[attachment_alt_line]
+other = "Opis: {{.Alt}}"
+
+[attachment_unnamed_user]
+other = "załącznik bez nazwy"
+
+[speaker_notice]
+other = "Komunikat systemowy"
+
+[visualization_title]
+other = "[wykres] {{.Title}}"
+
+[visualization_empty]
+other = "[wykres]"
+
+[widget_replied]
+other = "Odpowiedziano: {{.Answer}}"
+
+[tail_empty]
+other = "(brak wiadomości do wyświetlenia)"
+
+[turn_no_new_text]
+other = "(brak nowych odpowiedzi tekstowych w tej turze)"
+
+[err_use_box_too_many_uploads]
+other = "zbyt wiele równoczesnych przesłań; spróbuj ponownie później"
+
+[err_use_box_team_unavailable]
+other = "środowisko zespołu jest niedostępne"
+
+[err_use_box_computer_unreachable]
+other = "host jest nieosiągalny"
+
+[err_use_box_server_write_failed]
+other = "serwerowi nie udało się zapisać załącznika"
+
+[err_attach_refusal_too_large]
+other = "rozmiar pliku przekracza limit"
+
+[err_attach_refusal_agent_full]
+other = "miejsce na załączniki dla tej sesji jest pełne"
+
+[err_attach_refusal_expired]
+other = "sesja przesyłania wygasła"
+
+[err_attach_refusal_incomplete]
+other = "części przesyłania są niekompletne"
+
+[err_attach_refusal_size_mismatch]
+other = "przesłany rozmiar nie zgadza się z zadeklarowanym rozmiarem"
+
+[err_attach_refusal_not_an_image]
+other = "plik nie jest prawidłowym obrazem"
+
+[err_attach_refusal_target_changed]
+other = "sesja docelowa uległa zmianie"
+
+[err_attach_refusal_unsupported_type]
+other = "nieobsługiwany typ pliku"
+
+[err_error_code]
+other = "kod błędu {{.Code}}"
+
+[err_attach_missing_put_url]
+other = "brak adresu URL przesyłania do magazynu obiektów."
+
+[err_attach_chunks_no_path]
+other = "przesyłanie w częściach do backendu nie zwróciło ścieżki załącznika."
+
+[err_attach_presign_single]
+other = "nie udało się pobrać adresu URL przesyłania dla załącznika {{.File}}: {{.Err}}"
+
+[err_attach_put_failed]
+other = "nie udało się przesłać załącznika {{.File}} do magazynu obiektów: {{.Err}}"
+
+[err_attach_presign_parts]
+other = "nie udało się pobrać adresów URL przesyłania wieloczęściowego dla załącznika {{.File}}: {{.Err}}"
+
+[err_attach_refused]
+other = "backend odrzucił przesłanie załącznika {{.File}}: {{.Reason}}"
+
+[err_attach_missing_part_url]
+other = "backend nie zwrócił adresu URL przesyłania dla części {{.Part}} załącznika {{.File}}."
+
+[err_attach_put_part_failed]
+other = "nie udało się przesłać części {{.Part}} załącznika {{.File}} do magazynu obiektów: {{.Err}}"
+
+[err_attach_stat]
+other = "nie można pobrać informacji o pliku załącznika {{.Path}}: {{.Err}}"
+
+[err_attach_is_dir]
+other = "ścieżka załącznika nie może być katalogiem: {{.Path}}"
+
+[err_attach_too_large]
+other = "plik załącznika {{.Path}} przekracza limit rozmiaru 256 MiB."
+
+[err_attach_invalid_name]
+other = "nieprawidłowa nazwa pliku załącznika: {{.Path}}"
+
+[err_attach_read]
+other = "nie udało się odczytać pliku załącznika {{.Path}}: {{.Err}}"
+
+[err_attach_begin]
+other = "nie udało się rozpocząć przesyłania załącznika {{.File}}: {{.Err}}"
+
+[err_request_refused]
+other = "żądanie odrzucone"
+
+[err_attach_chunk_failed]
+other = "nie udało się przesłać załącznika {{.File}}: {{.Err}}"
+
+[err_attach_unsupported_mode]
+other = "backend zwrócił nieobsługiwany tryb przesyłania załącznika: {{.Mode}}"
+
+[err_attach_403_fallback]
+other = "przesyłanie załącznika {{.File}} do magazynu obiektów zwróciło HTTP 403, a awaryjne przesyłanie w częściach do backendu nie powiodło się: {{.Err}}"
+
+[err_attach_complete]
+other = "nie udało się ukończyć przesyłania załącznika {{.File}}: {{.Err}}"
+
+[err_attach_save_refused]
+other = "backend odrzucił zapis załącznika {{.File}}: {{.Reason}}"
+
+[err_attach_missing_alias]
+other = "backend nie zwrócił zapisanej ścieżki dla załącznika {{.File}}."
+
+[err_response_too_large]
+one = "treść odpowiedzi przekracza limit rozmiaru ({{.Limit}} bajt)."
+few = "treść odpowiedzi przekracza limit rozmiaru ({{.Limit}} bajty)."
+many = "treść odpowiedzi przekracza limit rozmiaru ({{.Limit}} bajtów)."
+other = "treść odpowiedzi przekracza limit rozmiaru ({{.Limit}} bajta)."
+
+[err_server_refused]
+other = "żądanie odrzucone przez serwer"
+
+[err_colon_prefix]
+other = "{{.Prefix}}: "
+
+[err_request_failed_prefix]
+other = "żądanie do {{.Target}} nie powiodło się: "
+
+[err_prefix_read_response]
+other = "{{.Prefix}}: nie udało się odczytać odpowiedzi: "
+
+[err_read_response_prefix]
+other = "nie udało się odczytać odpowiedzi z {{.Target}}: "
+
+[err_connect_host_prefix]
+other = "nie można połączyć się z hostem Grok Bot"
+
+[err_target_failed_detail]
+other = "{{.Target}} nie powiodło się: {{.Detail}}"
+
+[err_request_failed_simple]
+other = "żądanie do {{.Target}} nie powiodło się"
+
+[err_host_connect_detail]
+other = "nie można połączyć się z hostem Grok Bot: {{.Detail}}"
+
+[err_missing_gateway_url]
+other = "backend nie zwrócił adresu URL bramy Grok Bot."
+
+[box_invalid_host]
+other = "(nieprawidłowy host)"
+
+[err_stream_frame_too_large]
+other = "ramka strumienia backendu przekracza limit rozmiaru."
+
+[err_stream_unsupported_flags]
+other = "strumień backendu zawiera nieobsługiwane flagi ramki: 0x{{.Flags}}"
+
+[err_stream_decompress]
+other = "nie udało się zdekompresować ramki strumienia backendu: {{.Err}}"
+
+[err_stream_decompress_read]
+other = "nie udało się odczytać zdekompresowanej ramki strumienia backendu: {{.Err}}"
+
+[err_stream_decompress_verify]
+other = "nie udało się zweryfikować zdekompresowanej ramki strumienia backendu: {{.Err}}"
+
+[err_stream_json_parse]
+other = "nie udało się przeanalizować JSON w ramce strumienia backendu: {{.Err}}"
+
+[err_missing_backend_params]
+other = "brak parametrów połączenia z backendem."
+
+[err_missing_watch_agent_ids]
+other = "brak identyfikatorów docelowych sesji do obserwowania."
+
+[err_connect_prefix]
+other = "połączenie z {{.Target}} nie powiodło się: "
+
+[err_connect_detail]
+other = "połączenie z {{.Target}} nie powiodło się: {{.Detail}}"
+
+[err_stream_stalled]
+other = "strumień zdarzeń backendu zablokowany; ponowne łączenie."
+
+[err_sse_connect_http]
+other = "połączenie z /events nie powiodło się (HTTP {{.Status}}): {{.Detail}}"
+
+[err_sse_event_too_large]
+one = "zdarzenie SSE bramy przekracza limit rozmiaru ({{.Limit}} bajt)."
+few = "zdarzenie SSE bramy przekracza limit rozmiaru ({{.Limit}} bajty)."
+many = "zdarzenie SSE bramy przekracza limit rozmiaru ({{.Limit}} bajtów)."
+other = "zdarzenie SSE bramy przekracza limit rozmiaru ({{.Limit}} bajta)."
+
+[card_desktop_fallback_detail]
+other = "To żądanie należy obsłużyć w aplikacji desktopowej Grok Bot."
+
+[turn_failure_default]
+other = "Tura zakończyła się niepowodzeniem."
+
+[err_base64_empty]
+other = "pusta zawartość"
+
+[err_base64_decode]
+other = "dekodowanie Base64 nie powiodło się"
+
+[err_no_gateway_or_backend]
+other = "brak dostępnego połączenia z bramą lub backendem."
+
+[err_delete_no_gateway]
+other = "nie udało się usunąć {{.Name}}: nie można połączyć się z bramą sandboxa w celu usunięcia lokalnego wpisu."
+
+[err_delete_gateway_refused]
+other = "nie udało się usunąć {{.Name}}: brama odrzuciła żądanie usunięcia."
+
+[err_delete_failed_err]
+other = "nie udało się usunąć {{.Name}}: {{.Err}}"
+
+[err_delete_still_present]
+other = "nie udało się usunąć {{.Name}}: bot nadal znajduje się na liście."
+
+[err_secrets_plaintext]
+other = "odmowa odczytu nieszyfrowanego formatu danych uwierzytelniających."
+
+[err_secrets_invalid_scope]
+other = "nieprawidłowy format zakresu danych uwierzytelniających."
+
+[err_secrets_missing_decryptor]
+other = "brak lokalnego deszyfratora danych uwierzytelniających."
+
+[err_secrets_unsupported_file_key]
+other = "dane uwierzytelniające są powiązane z nieobsługiwanym kluczem pliku."
+
+[err_secrets_missing_encryptor]
+other = "brak lokalnego szyfratora danych uwierzytelniających."
+
+[err_secrets_missing_field]
+other = "brak zaszyfrowanego pola danych uwierzytelniających"
+
+[err_secrets_unsupported_version]
+other = "nieobsługiwana wersja lokalnych danych uwierzytelniających Grok Bot."
+
+[err_secrets_parse_accounts]
+other = "nie można przeanalizować danych konta Grok Bot; zaloguj się ponownie w aplikacji desktopowej."
+
+[err_secrets_not_found]
+other = "nie znaleziono danych logowania Grok Bot; najpierw zaloguj się w aplikacji desktopowej."
+
+[err_secrets_read]
+other = "nie można odczytać danych logowania Grok Bot: {{.Err}}"
+
+[err_secrets_invalid_format]
+other = "nieprawidłowy format danych logowania Grok Bot."
+
+[err_secrets_no_active_account]
+other = "brak zalogowanego konta Grok Bot; najpierw zaloguj się w aplikacji desktopowej."
+
+[err_secrets_writeback_missing]
+other = "lokalny plik danych uwierzytelniających już nie istnieje; pomijanie zapisu odświeżonego tokenu."
+
+[err_secrets_writeback_read]
+other = "nie można odczytać lokalnego pliku danych uwierzytelniających; pomijanie zapisu odświeżonego tokenu: {{.Err}}"
+
+[err_secrets_writeback_format]
+other = "nieprawidłowy format lokalnego pliku danych uwierzytelniających; pomijanie zapisu odświeżonego tokenu."
+
+[err_secrets_writeback_account_removed]
+other = "bieżące konto zostało usunięte z lokalnych danych uwierzytelniających; pomijanie zapisu odświeżonego tokenu."
+
+[err_secrets_writeback_multi_account]
+other = "lokalne dane uwierzytelniające przeszły na format wielokontowy; pomijanie zapisu odświeżonego tokenu."
+
+[err_secrets_missing_path]
+other = "brak ścieżki do lokalnego pliku danych uwierzytelniających."
+
+[err_session_missing]
+other = "brak sesji logowania."
+
+[err_session_expired]
+other = "sesja wygasła; otwórz aplikację desktopową Grok Bot i zaloguj się ponownie."
+
+[err_session_dpop]
+other = "token odświeżania jest chroniony przez desktopowe DPoP i wygasł; otwórz aplikację desktopową Grok Bot, aby odświeżyć sesję."
+
+[err_session_no_refresh_token]
+other = "sesja nie zawiera tokenu odświeżania; otwórz aplikację desktopową Grok Bot i zaloguj się ponownie."
+
+[err_refresh_request_prefix]
+other = "żądanie odświeżenia tokenu nie powiodło się: "
+
+[err_refresh_read_prefix]
+other = "nie udało się odczytać odpowiedzi odświeżenia tokenu: "
+
+[err_refresh_http_failed]
+other = "sesja wygasła i odświeżenie tokenu nie powiodło się (HTTP {{.Status}}); otwórz aplikację desktopową Grok Bot i zaloguj się ponownie."
+
+[err_refresh_invalid_response]
+other = "odświeżanie tokenu zwróciło nieczytelną odpowiedź; otwórz aplikację desktopową Grok Bot i zaloguj się ponownie."
+
+[err_refresh_revoked]
+other = "sesja została unieważniona przez serwer; otwórz aplikację desktopową Grok Bot i zaloguj się ponownie."
+
+[err_refresh_missing_access]
+other = "odpowiedź odświeżenia tokenu nie zawierała nowego tokenu dostępu; otwórz aplikację desktopową Grok Bot i zaloguj się ponownie."
+
+[platform_macos_keychain]
+other = "Pęk kluczy macOS"
+
+[err_platform_unsupported_appdata]
+other = "automatyczne wyszukiwanie katalogu danych Grok Bot nie jest obsługiwane na tej platformie; ustaw app_data_dir w konfiguracji."
+
+[err_platform_unsupported_secrets]
+other = "odczyt zaszyfrowanych lokalnych danych uwierzytelniających Grok Bot nie jest obsługiwany na tej platformie."
+
+[err_platform_dpapi_empty_key]
+other = "lokalny klucz szyfrowania Grok Bot jest pusty."
+
+[err_platform_dpapi_unprotect]
+other = "bieżący użytkownik Windows nie może odszyfrować lokalnego klucza Grok Bot przez DPAPI; uruchom program na tym samym koncie Windows, którego użyto do logowania w Grok Bot."
+
+[err_platform_key_length]
+other = "nieoczekiwana długość lokalnego klucza Grok Bot."
+
+[err_platform_windows_appdata]
+other = "nie można ustalić katalogu danych Grok Bot: nie ustawiono ani zmiennej APPDATA, ani katalogu domowego użytkownika."
+
+[err_platform_darwin_appdata]
+other = "nie można ustalić katalogu danych Grok Bot: katalog domowy użytkownika jest nieznany."
+
+[err_platform_linux_appdata]
+other = "nie można ustalić katalogu danych Grok Bot: nie ustawiono ani zmiennej XDG_CONFIG_HOME, ani katalogu domowego użytkownika."
+
+[err_platform_missing_dpapi]
+other = "brak funkcji odszyfrowywania Windows DPAPI."
+
+[err_platform_read_local_state]
+other = "nie można odczytać pliku Local State aplikacji Grok Bot: {{.Err}}"
+
+[err_platform_missing_encrypted_key]
+other = "brak zaszyfrowanego klucza w pliku Local State aplikacji Grok Bot."
+
+[err_platform_bad_key_base64]
+other = "nieprawidłowy format Base64 w zaszyfrowanym kluczu Grok Bot."
+
+[err_platform_unsupported_key_format]
+other = "nieobsługiwany format szyfrowania klucza Grok Bot (oczekiwano DPAPI)."
+
+[err_platform_cred_base64]
+other = "dekodowanie danych uwierzytelniających z Base64 nie powiodło się."
+
+[err_platform_cred_v10]
+other = "dane uwierzytelniające nie pasują do oczekiwanego formatu szyfrowania v10."
+
+[err_platform_cred_gcm]
+other = "nie udało się odszyfrować danych uwierzytelniających za pomocą AES-256-GCM."
+
+[err_platform_missing_keyring_reader]
+other = "brak czytnika systemowego pęku kluczy."
+
+[err_platform_keyring_empty]
+other = "systemowy pęk kluczy zwrócił puste hasło."
+
+[err_platform_cred_format]
+other = "dane uwierzytelniające nie pasują do oczekiwanego formatu szyfrowania."
+
+[err_platform_cred_length]
+other = "nieprawidłowa długość szyfrogramu danych uwierzytelniających."
+
+[err_platform_cred_cbc_utf8]
+other = "nieprawidłowy wynik odszyfrowania danych uwierzytelniających AES-128-CBC."
+
+[err_platform_cred_cbc]
+other = "nie udało się odszyfrować danych uwierzytelniających za pomocą AES-128-CBC."
+
+[err_platform_keyring_timeout]
+other = "przekroczono limit czasu odczytu hasła szyfrowania Grok Bot z {{.Source}}."
+
+[err_platform_keyring_missing_tool]
+other = "nie znaleziono {{.Tool}}; nie można odczytać hasła szyfrowania Grok Bot z {{.Source}}."
+
+[err_platform_keyring_read]
+other = "nie udało się odczytać hasła szyfrowania Grok Bot z {{.Source}}; upewnij się, że jesteś zalogowany w Grok Bot i pęk kluczy jest odblokowany."
+
+[err_platform_keyring_not_found]
+other = "nie znaleziono hasła szyfrowania Grok Bot w {{.Source}}."
+
+[asar_meeting_join_consent_notice]
+other = "Zawsze uzgodnij to z uczestnikami, zanim dodasz Bot do spotkania. Uczestnicy widzą, że Bot tworzy transkrypcję."
+
+[asar_card_title_meeting]
+other = "Najpierw uzgodnij to z uczestnikami"
+
+[asar_approval_sensitive_action]
+other = "Wrażliwa akcja"
+
+[asar_mcp_desc_with_server]
+other = "{{.Description}} przez {{.ServerDisplayName}}"
+
+[asar_mcp_server_tool_dest]
+other = "Użyj narzędzia {{.ToolName}} z {{.ServerDisplayName}} dla {{.DestinationHint}}"
+
+[asar_mcp_server_tool]
+other = "Użyj narzędzia {{.ToolName}} z {{.ServerDisplayName}}"
+
+[asar_mcp_tool_dest]
+other = "Użyj narzędzia {{.ToolName}} połączonej usługi dla {{.DestinationHint}}"
+
+[asar_mcp_tool]
+other = "Użyj narzędzia {{.ToolName}} połączonej usługi"
+
+[asar_mcp_server]
+other = "Użyj {{.ServerDisplayName}}"
+
+[asar_mcp_default]
+other = "Użyj połączonej usługi"
+
+[asar_shell_host_desc_wd]
+other = "{{.Description}} na Twoim lokalnym komputerze z {{.WorkingDirectory}}"
+
+[asar_shell_host_desc]
+other = "{{.Description}} na Twoim lokalnym komputerze"
+
+[asar_shell_host_wd]
+other = "Uruchom polecenie na swoim lokalnym komputerze z {{.WorkingDirectory}}"
+
+[asar_shell_host]
+other = "Uruchom polecenie na swoim lokalnym komputerze"
+
+[asar_shell_box_desc_wd]
+other = "{{.Description}} na komputerze Grok Bota z {{.WorkingDirectory}}"
+
+[asar_shell_box_desc]
+other = "{{.Description}} na komputerze Grok Bota"
+
+[asar_shell_box_wd]
+other = "Uruchom polecenie na komputerze Grok Bota z {{.WorkingDirectory}}"
+
+[asar_shell_box]
+other = "Uruchom polecenie na komputerze Grok Bota"
+
+[asar_phone_call]
+other = "Wykonaj połączenie telefoniczne z {{.Destination}}"
+
+[asar_phone_call_context]
+other = "Udostępnij kontekst połączeniu"
+
+[asar_meeting_schedule]
+other = "Zaplanuj {{.Meeting}}"
+
+[asar_meeting_join]
+other = "Dołącz do {{.Meeting}}"
+
+[asar_meeting_instruction]
+other = "Zapisz instrukcję dla spotkania {{.Meeting}}: „{{.Instruction}}”"
+
+[asar_approval_needed]
+other = "Wymagane zatwierdzenie: {{.Resolved}}"
+
+[asar_approval_claim_email]
+other = "Wymagana zgoda na rezerwację {{.Address}}"
+
+[asar_card_cookie_origin]
+other = "Bot chce użyć Twoich istniejących logowań"
+
+[asar_card_connector_grant]
+other = "Zezwól na {{.Connector}} w tej turze"
+
+[asar_card_virtual_card]
+other = "Zatwierdź kartę dla {{.MerchantName}}"
+
+[asar_card_publish_proposal]
+other = "Opublikować {{.Slug}}?"
+
+[asar_card_x_money]
+other = "Zatwierdź w aplikacji X"
+
+[asar_card_wallet_shop]
+other = "Zatwierdź w Shop"
+
+[asar_card_credential_request_default]
+other = "Prośba o dostęp 1Password"

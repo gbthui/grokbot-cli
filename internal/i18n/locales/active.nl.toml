@@ -1,0 +1,976 @@
+[list_separator]
+other = ", "
+
+[help_usage]
+other = '''grokbot — CLI-client die de lokale desktopsessie van Grok Bot hergebruikt
+
+Gebruik
+  grokbot whoami
+  grokbot config [init [--force] | path]
+  grokbot box
+  grokbot agents
+  grokbot create <naam> [beschrijving]
+  grokbot delete --agent <naam-of-id>
+  grokbot send [--agent <naam-of-id>] [--from <afzender-bot> [--to <ontvanger-bot>]] [--attach <bestandspad>]... [--reply-to <item-id> [--quote <citaat>]] [--wait] [--timeout <seconden>] [<bericht>]
+  grokbot agent-send --from <afzender-bot> --to <ontvanger-bot> [--reply-to <item-id>] [--wait] [--timeout <seconden>] <bericht>
+  grokbot wait [--agent <naam-of-id>] [--nonce <nonce>] [--timeout <seconden>]
+  grokbot tail [--agent <naam-of-id>] [--limit <aantal>]
+  grokbot stop [--agent <naam-of-id>]
+  grokbot pending [--agent <naam-of-id>]
+  grokbot reply [--agent <naam-of-id>] [--entry <item-id>] [--wait] [--timeout <seconden>] <optie-of-tekst>
+  grokbot allow [--agent <naam-of-id>] [--entry <item-id>] [--always] [--wait] [--timeout <seconden>]
+  grokbot deny [--agent <naam-of-id>] [--entry <item-id>] [--wait] [--timeout <seconden>]
+  grokbot health
+  grokbot call [--backend] <opdracht> [--body <JSON>] [--unsafe]
+
+Globale opties
+  --config <pad>        Pad naar TOML-configuratiebestand (standaard ~/.grokbot/config.toml of GROKBOT_CONFIG)
+  --proxy <proxy>       Proxy voor deze opdracht overschrijven (http://127.0.0.1:10808, socks5://127.0.0.1:10808, direct, system, env, auto)
+  --lang <taal>         Weergavetaal instellen (bijv. en, zh-CN, ja, auto; ook GROKBOT_LANG of config.toml)
+  --debug               Debuglogs naar stderr schrijven (ook GROKBOT_DEBUG; JSONL-uitvoer met --json of GROKBOT_LOG_FORMAT=json)
+  --log-level <niveau>  Logniveau instellen (silent, warn, debug; ook GROKBOT_LOG_LEVEL of config.toml)
+  --json                Uitvoer in JSON-formaat
+
+Opmerkingen
+  Inloggegevens worden gelezen uit de lokaal aangemelde Grok Bot-app; toegangstokens worden nooit afgedrukt.
+  agents en create accepteren de aliassen list en new.
+  De sessie met * is de laatst geselecteerde bot in de desktop-app; geef een doel-bot op met --agent (of -a).
+  --wait wacht tot de huidige beurt is afgerond (standaard --timeout 180s); als er openstaande opties of goedkeuringskaarten verschijnen, keert het eerder terug en toont deze.
+  allow keurt standaard alleen deze actie goed; geef --always mee om vergelijkbare acties permanent toe te staan; deny weigert deze actie.
+'''
+
+[template_config]
+other = '''# Grok Bot CLI-configuratiebestand
+# Standaardpad: ~/.grokbot/config.toml
+# Kan ook worden ingesteld via --config <pad> of de omgevingsvariabele GROKBOT_CONFIG
+
+# Gegevensmap van de Grok Bot desktop-app (laat leeg voor OS-standaard: Windows %APPDATA%\Grok Bot, macOS ~/Library/Application Support/Grok Bot, Linux $XDG_CONFIG_HOME/Grok Bot of ~/.config/Grok Bot)
+app_data_dir = ""
+
+# Connect RPC-endpoint-URL van de backend
+backend_url = "https://api2.cursor.sh"
+
+# Weergavetaal: laat leeg of stel in op "auto" om de systeemtaal te volgen (valt terug op "en" indien niet ondersteund)
+# Kan ook worden overschreven via --lang <taal> of de omgevingsvariabele GROKBOT_LANG
+lang = ""
+
+# Logniveau: leeg gebruikt standaard "warn" in release-builds en "debug" in debug-builds
+# Waarden: "silent" (geen logs), "warn" (fallbacks, ontbrekende inhoud, schrijffouten en wait-timeouts/fouten), "debug" (verzoek- en streamdetails)
+# Kan ook worden overschreven via --debug, --log-level <niveau> of GROKBOT_DEBUG / GROKBOT_LOG_LEVEL (stel formaat in via GROKBOT_LOG_FORMAT=text|json)
+log_level = ""
+
+[proxy]
+# Proxymodus:
+#   "auto"   - Gebruik url hieronder indien ingesteld; controleer anders HTTPS_PROXY / ALL_PROXY / HTTP_PROXY, de Windows-systeemproxy en veelgebruikte lokale proxypoorten (standaard)
+#   "fixed"  - Gebruik altijd url hieronder (of afzonderlijke overrides voor backend / gateway)
+#   "system" - Lees alleen de Windows-systeemproxy (HKCU Internet Settings)
+#   "env"    - Gebruik alleen omgevingsvariabelen HTTPS_PROXY / ALL_PROXY / HTTP_PROXY / NO_PROXY
+#   "direct" - Verbind rechtstreeks zonder proxy
+mode = "auto"
+
+# Algemene proxy-URL; ondersteunt http://, https://, socks5://, socks5h://
+# Voorbeeld: "http://127.0.0.1:10808" of "socks5://127.0.0.1:10808"
+url = ""
+
+# Optioneel: geef afzonderlijke proxy's op voor backend en gateway (heeft voorrang op mode en url)
+# Accepteert een proxy-URL of "direct" / "system" / "env"; laat leeg om de algemene instellingen hierboven te gebruiken
+# backend richt zich op api2.cursor.sh; gateway richt zich op de sandbox-gateway die door EnsureSandBox wordt geretourneerd
+backend = ""
+gateway = ""
+
+# Lijst met uitzonderingen gescheiden door komma's of puntkomma's (domeinen, .achtervoegsel, IP's, CIDR's, 127.*, <local>)
+no_proxy = "localhost,127.0.0.1,::1"
+'''
+
+[err_invalid_locale]
+other = "niet-ondersteunde taal {{.Value}} (verwacht \"auto\" of een van: {{.Supported}})"
+
+[err_invalid_locale_source]
+other = "ongeldige {{.Target}}-taal {{.Value}} (verwacht \"auto\" of een van: {{.Supported}})"
+
+[err_wait_session_uninitialized]
+other = "wait-sessie is niet geïnitialiseerd."
+
+[turn_timeout_notice]
+other = "Time-out bij wachten (externe taak draait nog en is niet onderbroken); tot nu toe ontvangen uitvoer:"
+
+[turn_timeout_hint_nonce]
+other = "Voer later grokbot wait --nonce {{.Nonce}} uit om verdere resultaten op te halen."
+
+[turn_timeout_hint_no_nonce]
+other = "Voer later grokbot wait, grokbot pending of grokbot tail uit om de nieuwste status en resultaten te bekijken."
+
+[turn_needs_you_notice]
+other = "Huidige beurt gepauzeerd met openstaande gebruikersverzoeken:"
+
+[turn_failure_notice]
+other = "Huidige beurt mislukt: {{.Summary}}"
+
+[cmd_config_init_done]
+other = "Standaardconfiguratiebestand geschreven: {{.Path}}"
+
+[config_state_uncreated]
+other = "niet aangemaakt (standaardwaarden actief; voer grokbot config init uit om aan te maken)"
+
+[config_state_loaded]
+other = "geladen"
+
+[config_line_config]
+other = "Configuratie   {{.Path}} ({{.State}})"
+
+[config_line_data]
+other = "Gegevens       {{.AppDataDir}}"
+
+[config_line_backend]
+other = "Backend        {{.BackendURL}}"
+
+[config_line_language]
+other = "Taal           {{.Locale}}  [{{.Source}}]"
+
+[config_line_log]
+other = "Log            {{.Level}}  [{{.Source}}]"
+
+[config_line_proxy_mode]
+other = "Proxymodus     {{.Mode}}"
+
+[config_line_proxy_backend]
+other = "Backend-proxy  {{.Proxy}}  [{{.Source}}]"
+
+[config_line_proxy_gateway]
+other = "Gateway-proxy  {{.Proxy}}  [{{.Source}}]"
+
+[unknown]
+other = "onbekend"
+
+[whoami_no_email]
+other = "(geen e-mail)"
+
+[whoami_line_account]
+other = "Account   {{.Email}}"
+
+[whoami_line_team]
+other = "Team      {{.TeamID}}"
+
+[whoami_line_expires]
+other = "Verloopt  {{.Expires}}"
+
+[usage_create]
+other = "gebruik: grokbot create <naam> [beschrijving]"
+
+[cmd_create_done]
+other = "Aangemaakt {{.Name}}  {{.ID}}"
+
+[box_token_missing]
+other = "ontbreekt"
+
+[box_token_ready]
+other = "aanwezig"
+
+[box_line_host]
+other = "Host     {{.Host}}"
+
+[box_line_state]
+other = "Status   {{.State}}"
+
+[box_line_cluster]
+other = "Cluster  {{.Cluster}}"
+
+[box_line_token]
+other = "Token    {{.Token}}"
+
+[health_ok]
+other = "Gateway werkt goed"
+
+[health_unhealthy]
+other = "Gateway werkt niet goed"
+
+[err_agent_send_missing_from]
+other = "geef de afzender-bot op met --from <afzender-bot>."
+
+[err_agent_send_missing_to]
+other = "geef de ontvanger-bot op met --to of --agent."
+
+[err_agent_send_no_attach]
+other = "bijlagen worden niet ondersteund voor berichten tussen bots; verwijder --attach."
+
+[err_agent_send_no_quote]
+other = "--quote wordt niet ondersteund voor berichten tussen bots."
+
+[err_missing_message_text]
+other = "geef een bericht op om te verzenden."
+
+[err_agent_send_refused]
+other = "bezorging van botbericht geweigerd door backend: {{.Code}}"
+
+[cmd_agent_send_done]
+other = "Verzonden van {{.From}} naar {{.To}} ({{.Code}})"
+
+[err_delete_missing_target]
+other = "delete vereist een doel: grokbot delete --agent <naam-of-id>"
+
+[cmd_delete_done]
+other = "Verwijderd {{.Name}}"
+
+[cmd_stop_done]
+other = "Gestopt {{.Name}}"
+
+[cmd_stop_not_running]
+other = "{{.Name}} draait niet"
+
+[err_widget_invalid_option]
+other = "ongeldige optie; beschikbare waarden: {{.Options}}"
+
+[usage_reply]
+other = "gebruik: grokbot reply <optie-of-tekst>"
+
+[err_reply_submit_failed]
+other = "verzenden mislukt: {{.Reason}}"
+
+[err_reply_not_accepted]
+other = "verzenden mislukt: server heeft het antwoord niet geaccepteerd."
+
+[cmd_reply_done]
+other = "Beantwoord: {{.Value}}"
+
+[err_card_desktop_only]
+other = "dit goedkeuringsverzoek moet worden afgehandeld in de Grok Bot desktop-app."
+
+[err_card_missing_request_id]
+other = "dit verzoek mist requestId en kan niet worden verzonden."
+
+[err_approval_refused]
+other = "goedkeuringsverzoek geweigerd door server: {{.Reason}}"
+
+[err_approval_not_accepted]
+other = "goedkeuringsverzoek is niet geaccepteerd door server."
+
+[cmd_allow_done]
+other = "Toegestaan {{.EntryID}} ({{.Resolution}})"
+
+[cmd_deny_done]
+other = "Geweigerd {{.EntryID}} ({{.Resolution}})"
+
+[err_attach_empty_path]
+other = "geef een geldig bestandspad op voor --attach."
+
+[err_send_empty]
+other = "geef berichttekst op of voeg een bijlage toe met --attach."
+
+[err_quote_requires_reply_to]
+other = "--quote moet worden gebruikt met --reply-to."
+
+[err_send_failed_reason]
+other = "bericht verzenden mislukt: {{.Reason}}"
+
+[err_send_failed]
+other = "bericht verzenden mislukt."
+
+[err_send_unknown_delivery]
+other = "backend heeft een onbekende bezorgstatus geretourneerd: {{.Delivery}}"
+
+[err_send_rejected_code]
+other = "bericht geweigerd door server: {{.Code}}"
+
+[err_send_rejected]
+other = "bericht geweigerd door server."
+
+[err_send_unconfirmed]
+other = "server heeft bezorging van bericht niet bevestigd."
+
+[cmd_send_done]
+other = "Verzonden naar {{.Name}}"
+
+[usage_call_backend]
+other = "gebruik: grokbot call --backend <methode> [--body <JSON>] [--unsafe]"
+
+[usage_call]
+other = "gebruik: grokbot call [--backend] <opdracht> [--body <JSON>] [--unsafe]"
+
+[err_call_unsafe_backend]
+other = "backend-methode {{.Name}} wijzigt serverstatus of leest gevoelige inloggegevens; geef --unsafe mee om uit te voeren."
+
+[err_call_unsafe_gateway]
+other = "opdracht {{.Name}} wijzigt hoststatus of inloggegevens; geef --unsafe mee om uit te voeren."
+
+[err_body_invalid_json]
+other = "--body is geen geldige JSON."
+
+[err_body_must_be_object]
+other = "--body voor --backend-aanroepen moet een JSON-object zijn."
+
+[err_flag_empty]
+other = "{{.Flag}} mag niet leeg zijn."
+
+[err_canceled]
+other = "bewerking geannuleerd."
+
+[err_timeout_out_of_range]
+other = "--timeout valt buiten het geldige bereik."
+
+[err_unknown_command]
+other = "onbekende opdracht: {{.Command}}. Voer grokbot help uit voor gebruik."
+
+[err_flag_invalid_bool]
+other = "ongeldige waarde voor {{.Flag}}: {{.Value}} (verwacht: true, false)."
+
+[err_flag_unknown]
+other = "onbekende optie: {{.Flag}}."
+
+[err_flag_missing_value]
+other = "optie {{.Flag}} vereist een waarde."
+
+[err_flag_positive_int]
+other = "--{{.Flag}} moet een positief geheel getal zijn."
+
+[err_flag_positive_float]
+other = "--{{.Flag}} moet een positief getal zijn."
+
+[err_home_dir_unknown]
+other = "kan basismap van gebruiker niet bepalen; geef --config mee om een configuratiepad op te geven."
+
+[err_config_read]
+other = "kan configuratiebestand {{.Path}} niet lezen: {{.Err}}"
+
+[err_config_parse]
+other = "kan configuratiebestand {{.Path}} niet parsen: {{.Err}}"
+
+[err_config_unknown_keys]
+other = "configuratiebestand {{.Path}} bevat onbekende sleutels: {{.Keys}}"
+
+[err_config_lang]
+other = "lang: {{.Err}}"
+
+[err_config_log_level]
+other = "log_level: {{.Err}}"
+
+[err_proxy_flag_invalid]
+other = "ongeldige --proxy-waarde: {{.Err}}"
+
+[err_proxy_mode_invalid]
+other = "ongeldige proxy.mode: {{.Value}} (verwacht: auto, fixed, system, env, direct)"
+
+[err_proxy_url_invalid]
+other = "ongeldige proxy.url: {{.Err}}"
+
+[err_proxy_fixed_requires_url]
+other = "proxy.mode \"fixed\" vereist proxy.url (of proxy.backend / proxy.gateway)."
+
+[err_proxy_target_invalid]
+other = "ongeldige {{.Field}}: {{.Err}}"
+
+[err_config_exists]
+other = "configuratiebestand bestaat al: {{.Path}} (geef --force mee om te overschrijven)"
+
+[err_config_mkdir]
+other = "kan configuratiemap niet aanmaken: {{.Err}}"
+
+[err_config_write]
+other = "kan configuratiebestand niet schrijven: {{.Err}}"
+
+[err_log_level_invalid]
+other = "ongeldig logniveau {{.Value}} (verwacht: silent, warn, debug)"
+
+[err_env_debug_invalid]
+other = "ongeldige GROKBOT_DEBUG-waarde: {{.Value}} (verwacht: 0, 1, true, false, json)"
+
+[err_env_log_level]
+other = "ongeldige GROKBOT_LOG_LEVEL: {{.Err}}"
+
+[err_flag_log_level]
+other = "ongeldige --log-level: {{.Err}}"
+
+[err_env_log_format_invalid]
+other = "ongeldige GROKBOT_LOG_FORMAT-waarde: {{.Value}} (verwacht: text, json)"
+
+[err_proxy_empty]
+other = "proxy-URL is leeg"
+
+[err_proxy_invalid_format]
+other = "ongeldig proxy-URL-formaat"
+
+[err_proxy_unsupported_scheme]
+other = "niet-ondersteund proxyschema {{.Scheme}} (ondersteund: http, https, socks5, socks5h)"
+
+[err_proxy_missing_host]
+other = "proxy-URL mist een hostnaam"
+
+[err_proxy_env_invalid]
+other = "ongeldige proxy-URL in omgevingsvariabele {{.Var}}: {{.Err}}"
+
+[err_proxy_windows_invalid]
+other = "ongeldige Windows-systeemproxy-URL: {{.Err}}"
+
+[err_no_agents_available]
+other = "geen bots beschikbaar; maak er een aan met grokbot create of in de Grok Bot desktop-app."
+
+[err_multiple_agents_no_default]
+other = "er zijn meerdere bots beschikbaar en geen enkele is geselecteerd in de desktop-app; geef er een op met --agent <naam-of-id>."
+
+[err_ambiguous_agent_id]
+other = "meerdere bots komen overeen met {{.Query}}; geef doel op via ID."
+
+[err_ambiguous_agent_exact_or_id]
+other = "meerdere bots komen overeen met {{.Query}}; geef de volledige naam of ID op."
+
+[err_agent_not_found]
+other = "geen bot gevonden die overeenkomt met {{.Query}}. Voer grokbot agents uit om beschikbare bots te tonen."
+
+[agent_state_running]
+other = "actief"
+
+[agent_state_pending]
+other = "in afwachting"
+
+[agent_state_idle]
+other = "inactief"
+
+[agent_badge_group]
+other = "[groep] "
+
+[agents_empty]
+other = "Geen sessies beschikbaar."
+
+[agent_unnamed]
+other = "(naamloos)"
+
+[agent_list_row]
+other = "{{.Mark}} {{.Badge}}{{.Name}}\t{{.State}}\tongelezen {{.Unread}}\t{{.ID}}"
+
+[card_title_widget]
+other = "Optie selecteren"
+
+[card_title_local_tool]
+other = "Machtiging voor lokaal hulpprogramma"
+
+[card_title_auto_review]
+other = "Goedkeuring nodig"
+
+[card_title_desktop]
+other = "Goedkeuring op desktop"
+
+[card_heading_with_author]
+other = "{{.Index}}. {{.Title}} ({{.Author}})  {{.EntryID}}"
+
+[cards_none]
+other = "Geen openstaande verzoeken."
+
+[err_cards_none]
+other = "geen openstaande verzoeken."
+
+[err_card_not_found]
+other = "item {{.EntryID}} niet gevonden."
+
+[err_cards_multiple]
+other = "er zijn meerdere openstaande verzoeken; voer grokbot pending uit om ze te tonen en geef --entry <id> op."
+
+[speaker_bot_pair]
+other = "bot {{.From}} -> {{.To}}"
+
+[speaker_from_bot]
+other = "van bot {{.From}}"
+
+[speaker_to_bot]
+other = "aan bot {{.To}}"
+
+[speaker_user]
+other = "Gebruiker"
+
+[attachment_unnamed_file]
+other = "naamloos bestand"
+
+[attachment_line]
+other = "[bijlage] {{.Name}}{{.Dim}}"
+
+[attachment_line_path]
+other = "[bijlage] {{.Name}}{{.Dim}}  {{.Path}}"
+
+[attachment_alt_line]
+other = "Alt: {{.Alt}}"
+
+[attachment_unnamed_user]
+other = "naamloze bijlage"
+
+[speaker_notice]
+other = "Systeemmelding"
+
+[visualization_title]
+other = "[grafiek] {{.Title}}"
+
+[visualization_empty]
+other = "[grafiek]"
+
+[widget_replied]
+other = "Beantwoord: {{.Answer}}"
+
+[tail_empty]
+other = "(geen berichten om weer te geven)"
+
+[turn_no_new_text]
+other = "(geen nieuwe tekstantwoorden in deze beurt)"
+
+[err_use_box_too_many_uploads]
+other = "te veel gelijktijdige uploads; probeer het later opnieuw"
+
+[err_use_box_team_unavailable]
+other = "teamomgeving is niet beschikbaar"
+
+[err_use_box_computer_unreachable]
+other = "host is onbereikbaar"
+
+[err_use_box_server_write_failed]
+other = "server kon bijlage niet schrijven"
+
+[err_attach_refusal_too_large]
+other = "bestandsgrootte overschrijdt de limiet"
+
+[err_attach_refusal_agent_full]
+other = "bijlageopslag voor deze sessie is vol"
+
+[err_attach_refusal_expired]
+other = "uploadsessie verlopen"
+
+[err_attach_refusal_incomplete]
+other = "uploadonderdelen zijn onvolledig"
+
+[err_attach_refusal_size_mismatch]
+other = "geüploade grootte komt niet overeen met opgegeven grootte"
+
+[err_attach_refusal_not_an_image]
+other = "bestand is geen geldige afbeelding"
+
+[err_attach_refusal_target_changed]
+other = "doelsessie is gewijzigd"
+
+[err_attach_refusal_unsupported_type]
+other = "niet-ondersteund bestandstype"
+
+[err_error_code]
+other = "foutcode {{.Code}}"
+
+[err_attach_missing_put_url]
+other = "upload-URL voor objectopslag ontbreekt."
+
+[err_attach_chunks_no_path]
+other = "chunked upload naar backend heeft geen bijlagepad geretourneerd."
+
+[err_attach_presign_single]
+other = "kan upload-URL voor bijlage {{.File}} niet ophalen: {{.Err}}"
+
+[err_attach_put_failed]
+other = "uploaden van bijlage {{.File}} naar objectopslag mislukt: {{.Err}}"
+
+[err_attach_presign_parts]
+other = "kan multipart upload-URL's voor bijlage {{.File}} niet ophalen: {{.Err}}"
+
+[err_attach_refused]
+other = "backend heeft upload voor bijlage {{.File}} geweigerd: {{.Reason}}"
+
+[err_attach_missing_part_url]
+other = "backend heeft geen upload-URL geretourneerd voor deel {{.Part}} van bijlage {{.File}}."
+
+[err_attach_put_part_failed]
+other = "uploaden van deel {{.Part}} van bijlage {{.File}} naar objectopslag mislukt: {{.Err}}"
+
+[err_attach_stat]
+other = "kan stat niet uitvoeren op bijlagebestand {{.Path}}: {{.Err}}"
+
+[err_attach_is_dir]
+other = "bijlagepad mag geen map zijn: {{.Path}}"
+
+[err_attach_too_large]
+other = "bijlagebestand {{.Path}} overschrijdt de limiet van 256 MiB."
+
+[err_attach_invalid_name]
+other = "ongeldige bestandsnaam voor bijlage: {{.Path}}"
+
+[err_attach_read]
+other = "kan bijlagebestand {{.Path}} niet lezen: {{.Err}}"
+
+[err_attach_begin]
+other = "kan upload voor bijlage {{.File}} niet starten: {{.Err}}"
+
+[err_request_refused]
+other = "verzoek geweigerd"
+
+[err_attach_chunk_failed]
+other = "uploaden van bijlage {{.File}} mislukt: {{.Err}}"
+
+[err_attach_unsupported_mode]
+other = "backend heeft een niet-ondersteunde uploadmodus voor bijlagen geretourneerd: {{.Mode}}"
+
+[err_attach_403_fallback]
+other = "upload naar objectopslag voor bijlage {{.File}} gaf HTTP 403 terug en fallback naar backend chunked upload is mislukt: {{.Err}}"
+
+[err_attach_complete]
+other = "voltooien van upload voor bijlage {{.File}} mislukt: {{.Err}}"
+
+[err_attach_save_refused]
+other = "backend weigerde bijlage {{.File}} op te slaan: {{.Reason}}"
+
+[err_attach_missing_alias]
+other = "backend heeft geen opgeslagen pad voor bijlage {{.File}} geretourneerd."
+
+[err_response_too_large]
+one = "antwoordbody overschrijdt groottelimiet ({{.Limit}} byte)."
+other = "antwoordbody overschrijdt groottelimiet ({{.Limit}} bytes)."
+
+[err_server_refused]
+other = "verzoek geweigerd door server"
+
+[err_colon_prefix]
+other = "{{.Prefix}}: "
+
+[err_request_failed_prefix]
+other = "verzoek aan {{.Target}} mislukt: "
+
+[err_prefix_read_response]
+other = "{{.Prefix}}: kan antwoord niet lezen: "
+
+[err_read_response_prefix]
+other = "{{.Target}} kon antwoord niet lezen: "
+
+[err_connect_host_prefix]
+other = "kan geen verbinding maken met Grok Bot-host"
+
+[err_target_failed_detail]
+other = "{{.Target}} mislukt: {{.Detail}}"
+
+[err_request_failed_simple]
+other = "verzoek aan {{.Target}} mislukt"
+
+[err_host_connect_detail]
+other = "kan geen verbinding maken met Grok Bot-host: {{.Detail}}"
+
+[err_missing_gateway_url]
+other = "backend heeft geen Grok Bot-gateway-URL geretourneerd."
+
+[box_invalid_host]
+other = "(ongeldige host)"
+
+[err_stream_frame_too_large]
+other = "backend-streamframe overschrijdt groottelimiet."
+
+[err_stream_unsupported_flags]
+other = "backend-stream bevat niet-ondersteunde frameflags: 0x{{.Flags}}"
+
+[err_stream_decompress]
+other = "kan backend-streamframe niet decomprimeren: {{.Err}}"
+
+[err_stream_decompress_read]
+other = "kan gedecomprimeerd backend-streamframe niet lezen: {{.Err}}"
+
+[err_stream_decompress_verify]
+other = "kan gedecomprimeerd backend-streamframe niet verifiëren: {{.Err}}"
+
+[err_stream_json_parse]
+other = "kan JSON in backend-streamframe niet parsen: {{.Err}}"
+
+[err_missing_backend_params]
+other = "verbindingsparameters voor backend ontbreken."
+
+[err_missing_watch_agent_ids]
+other = "doelsessie-ID's om te volgen ontbreken."
+
+[err_connect_prefix]
+other = "verbinding met {{.Target}} mislukt: "
+
+[err_connect_detail]
+other = "verbinding met {{.Target}} mislukt: {{.Detail}}"
+
+[err_stream_stalled]
+other = "eventstream van backend loopt vast; opnieuw verbinden."
+
+[err_sse_connect_http]
+other = "verbinding met /events mislukt (HTTP {{.Status}}): {{.Detail}}"
+
+[err_sse_event_too_large]
+one = "gateway SSE-event overschrijdt groottelimiet ({{.Limit}} byte)."
+other = "gateway SSE-event overschrijdt groottelimiet ({{.Limit}} bytes)."
+
+[card_desktop_fallback_detail]
+other = "Dit verzoek moet worden afgehandeld in de Grok Bot desktop-app."
+
+[turn_failure_default]
+other = "Beurt mislukt."
+
+[err_base64_empty]
+other = "lege inhoud"
+
+[err_base64_decode]
+other = "Base64-decodering mislukt"
+
+[err_no_gateway_or_backend]
+other = "geen gateway- of backendverbinding beschikbaar."
+
+[err_delete_no_gateway]
+other = "verwijderen van {{.Name}} mislukt: kan sandbox-gateway niet bereiken om lokaal record te verwijderen."
+
+[err_delete_gateway_refused]
+other = "verwijderen van {{.Name}} mislukt: gateway heeft het verwijderverzoek geweigerd."
+
+[err_delete_failed_err]
+other = "verwijderen van {{.Name}} mislukt: {{.Err}}"
+
+[err_delete_still_present]
+other = "verwijderen van {{.Name}} mislukt: bot staat nog steeds in de lijst."
+
+[err_secrets_plaintext]
+other = "weigert onversleuteld formaat voor inloggegevens te lezen."
+
+[err_secrets_invalid_scope]
+other = "ongeldig scope-formaat voor inloggegevens."
+
+[err_secrets_missing_decryptor]
+other = "lokale decrypter voor inloggegevens ontbreekt."
+
+[err_secrets_unsupported_file_key]
+other = "inloggegevens zijn gekoppeld aan een niet-ondersteunde bestandssleutel."
+
+[err_secrets_missing_encryptor]
+other = "lokale encrypter voor inloggegevens ontbreekt."
+
+[err_secrets_missing_field]
+other = "versleuteld veld voor inloggegevens ontbreekt"
+
+[err_secrets_unsupported_version]
+other = "niet-ondersteunde versie van lokale Grok Bot-inloggegevens."
+
+[err_secrets_parse_accounts]
+other = "kan Grok Bot-accountgegevens niet parsen; meld je opnieuw aan in de desktop-app."
+
+[err_secrets_not_found]
+other = "Grok Bot-aanmeldingsgegevens niet gevonden; meld je eerst aan in de desktop-app."
+
+[err_secrets_read]
+other = "kan Grok Bot-aanmeldingsgegevens niet lezen: {{.Err}}"
+
+[err_secrets_invalid_format]
+other = "ongeldig formaat voor Grok Bot-aanmeldingsgegevens."
+
+[err_secrets_no_active_account]
+other = "geen aangemeld Grok Bot-account; meld je eerst aan in de desktop-app."
+
+[err_secrets_writeback_missing]
+other = "lokaal inloggegevensbestand bestaat niet meer; terugschrijven van vernieuwd token overgeslagen."
+
+[err_secrets_writeback_read]
+other = "kan lokaal inloggegevensbestand niet lezen; terugschrijven van vernieuwd token overgeslagen: {{.Err}}"
+
+[err_secrets_writeback_format]
+other = "ongeldig formaat van lokaal inloggegevensbestand; terugschrijven van vernieuwd token overgeslagen."
+
+[err_secrets_writeback_account_removed]
+other = "huidig account is verwijderd uit lokale inloggegevens; terugschrijven van vernieuwd token overgeslagen."
+
+[err_secrets_writeback_multi_account]
+other = "lokale inloggegevens zijn overgezet naar multi-accountformaat; terugschrijven van vernieuwd token overgeslagen."
+
+[err_secrets_missing_path]
+other = "pad naar lokaal inloggegevensbestand ontbreekt."
+
+[err_session_missing]
+other = "aanmeldingssessie ontbreekt."
+
+[err_session_expired]
+other = "sessie verlopen; open de Grok Bot desktop-app en meld je opnieuw aan."
+
+[err_session_dpop]
+other = "vernieuwingstoken is beschermd door desktop-DPoP en is verlopen; open de Grok Bot desktop-app om je sessie te vernieuwen."
+
+[err_session_no_refresh_token]
+other = "sessie heeft geen vernieuwingstoken; open de Grok Bot desktop-app en meld je opnieuw aan."
+
+[err_refresh_request_prefix]
+other = "verzoek om tokenvernieuwing mislukt: "
+
+[err_refresh_read_prefix]
+other = "kan antwoord van tokenvernieuwing niet lezen: "
+
+[err_refresh_http_failed]
+other = "sessie verlopen en tokenvernieuwing mislukt (HTTP {{.Status}}); open de Grok Bot desktop-app en meld je opnieuw aan."
+
+[err_refresh_invalid_response]
+other = "tokenvernieuwing gaf een niet-parseerbaar antwoord terug; open de Grok Bot desktop-app en meld je opnieuw aan."
+
+[err_refresh_revoked]
+other = "sessie is ingetrokken door de server; open de Grok Bot desktop-app en meld je opnieuw aan."
+
+[err_refresh_missing_access]
+other = "antwoord van tokenvernieuwing bevatte geen nieuw toegangstoken; open de Grok Bot desktop-app en meld je opnieuw aan."
+
+[platform_macos_keychain]
+other = "macOS-sleutelhanger"
+
+[err_platform_unsupported_appdata]
+other = "automatisch opzoeken van de Grok Bot-gegevensmap wordt op dit platform niet ondersteund; stel app_data_dir in de configuratie in."
+
+[err_platform_unsupported_secrets]
+other = "het lezen van versleutelde lokale Grok Bot-inloggegevens wordt op dit platform niet ondersteund."
+
+[err_platform_dpapi_empty_key]
+other = "lokale Grok Bot-versleutelingssleutel is leeg."
+
+[err_platform_dpapi_unprotect]
+other = "huidige Windows-gebruiker kan de lokale Grok Bot-sleutel niet ontsleutelen via DPAPI; voer uit onder hetzelfde Windows-account dat is gebruikt om bij Grok Bot aan te melden."
+
+[err_platform_key_length]
+other = "onverwachte lengte van lokale Grok Bot-sleutel."
+
+[err_platform_windows_appdata]
+other = "kan Grok Bot-gegevensmap niet vinden: noch APPDATA noch de gebruikersmap is ingesteld."
+
+[err_platform_darwin_appdata]
+other = "kan Grok Bot-gegevensmap niet vinden: gebruikersmap is onbekend."
+
+[err_platform_linux_appdata]
+other = "kan Grok Bot-gegevensmap niet vinden: noch XDG_CONFIG_HOME noch de gebruikersmap is ingesteld."
+
+[err_platform_missing_dpapi]
+other = "Windows DPAPI-ontsleutelfunctie ontbreekt."
+
+[err_platform_read_local_state]
+other = "kan Grok Bot Local State niet lezen: {{.Err}}"
+
+[err_platform_missing_encrypted_key]
+other = "versleutelde sleutel ontbreekt in Grok Bot Local State."
+
+[err_platform_bad_key_base64]
+other = "ongeldig Base64-formaat in versleutelde Grok Bot-sleutel."
+
+[err_platform_unsupported_key_format]
+other = "niet-ondersteund versleutelingsformaat voor Grok Bot-sleutel (verwacht DPAPI)."
+
+[err_platform_cred_base64]
+other = "Base64-decodering van inloggegevens mislukt."
+
+[err_platform_cred_v10]
+other = "inloggegevens komen niet overeen met het verwachte v10-versleutelingsformaat."
+
+[err_platform_cred_gcm]
+other = "kan inloggegevens niet ontsleutelen met AES-256-GCM."
+
+[err_platform_missing_keyring_reader]
+other = "lezer voor systeemsleutelhanger ontbreekt."
+
+[err_platform_keyring_empty]
+other = "systeemsleutelhanger heeft een leeg wachtwoord geretourneerd."
+
+[err_platform_cred_format]
+other = "inloggegevens komen niet overeen met het verwachte versleutelingsformaat."
+
+[err_platform_cred_length]
+other = "ongeldige lengte van cijfertekst voor inloggegevens."
+
+[err_platform_cred_cbc_utf8]
+other = "ongeldige met AES-128-CBC ontsleutelde uitvoer van inloggegevens."
+
+[err_platform_cred_cbc]
+other = "kan inloggegevens niet ontsleutelen met AES-128-CBC."
+
+[err_platform_keyring_timeout]
+other = "time-out bij het lezen van Grok Bot-versleutelingswachtwoord uit {{.Source}}."
+
+[err_platform_keyring_missing_tool]
+other = "{{.Tool}} niet gevonden; kan Grok Bot-versleutelingswachtwoord niet lezen uit {{.Source}}."
+
+[err_platform_keyring_read]
+other = "kan Grok Bot-versleutelingswachtwoord niet lezen uit {{.Source}}; zorg dat je bent aangemeld bij Grok Bot en dat de sleutelhanger is ontgrendeld."
+
+[err_platform_keyring_not_found]
+other = "Grok Bot-versleutelingswachtwoord niet gevonden in {{.Source}}."
+
+[asar_meeting_join_consent_notice]
+other = "Overleg altijd met de deelnemers voordat je de Bot aan een vergadering toevoegt. Deelnemers kunnen zien dat de Bot transcribeert."
+
+[asar_card_title_meeting]
+other = "Overleg eerst met de deelnemers"
+
+[asar_approval_sensitive_action]
+other = "Gevoelige actie"
+
+[asar_mcp_desc_with_server]
+other = "{{.Description}} met {{.ServerDisplayName}}"
+
+[asar_mcp_server_tool_dest]
+other = "Tool {{.ToolName}} van {{.ServerDisplayName}} gebruiken voor {{.DestinationHint}}"
+
+[asar_mcp_server_tool]
+other = "Tool {{.ToolName}} van {{.ServerDisplayName}} gebruiken"
+
+[asar_mcp_tool_dest]
+other = "Tool {{.ToolName}} van een verbonden service gebruiken voor {{.DestinationHint}}"
+
+[asar_mcp_tool]
+other = "Tool {{.ToolName}} van een verbonden service gebruiken"
+
+[asar_mcp_server]
+other = "{{.ServerDisplayName}} gebruiken"
+
+[asar_mcp_default]
+other = "Een verbonden service gebruiken"
+
+[asar_shell_host_desc_wd]
+other = "{{.Description}} op je lokale computer vanuit {{.WorkingDirectory}}"
+
+[asar_shell_host_desc]
+other = "{{.Description}} op je lokale computer"
+
+[asar_shell_host_wd]
+other = "Een opdracht uitvoeren op je lokale computer vanuit {{.WorkingDirectory}}"
+
+[asar_shell_host]
+other = "Een opdracht uitvoeren op je lokale computer"
+
+[asar_shell_box_desc_wd]
+other = "{{.Description}} op de computer van Grok Bot vanuit {{.WorkingDirectory}}"
+
+[asar_shell_box_desc]
+other = "{{.Description}} op de computer van Grok Bot"
+
+[asar_shell_box_wd]
+other = "Een opdracht uitvoeren op de computer van Grok Bot vanuit {{.WorkingDirectory}}"
+
+[asar_shell_box]
+other = "Een opdracht uitvoeren op de computer van Grok Bot"
+
+[asar_phone_call]
+other = "Een telefoongesprek voeren met {{.Destination}}"
+
+[asar_phone_call_context]
+other = "Context delen met je gesprek"
+
+[asar_meeting_schedule]
+other = "{{.Meeting}} inplannen"
+
+[asar_meeting_join]
+other = "Deelnemen aan {{.Meeting}}"
+
+[asar_meeting_instruction]
+other = "Instructie voor vergadering {{.Meeting}} opslaan: “{{.Instruction}}”"
+
+[asar_approval_needed]
+other = "Goedkeuring nodig: {{.Resolved}}"
+
+[asar_approval_claim_email]
+other = "Goedkeuring nodig om {{.Address}} te claimen"
+
+[asar_card_cookie_origin]
+other = "De Bot wil je bestaande logins gebruiken"
+
+[asar_card_connector_grant]
+other = "{{.Connector}} toestaan voor deze beurt"
+
+[asar_card_virtual_card]
+other = "Keur een kaart voor {{.MerchantName}} goed"
+
+[asar_card_publish_proposal]
+other = "{{.Slug}} publiceren?"
+
+[asar_card_x_money]
+other = "Keur goed in de X-app"
+
+[asar_card_wallet_shop]
+other = "Goedkeuren in Shop"
+
+[asar_card_credential_request_default]
+other = "1Password-toegangsverzoek"

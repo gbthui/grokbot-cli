@@ -1,0 +1,974 @@
+[list_separator]
+other = ", "
+
+[help_usage]
+other = '''grokbot — 로컬 Grok Bot 데스크톱 세션을 재사용하는 CLI 클라이언트
+
+사용법
+  grokbot whoami
+  grokbot config [init [--force] | path]
+  grokbot box
+  grokbot agents
+  grokbot create <이름> [설명]
+  grokbot delete --agent <이름-또는-ID>
+  grokbot send [--agent <이름-또는-ID>] [--from <보내는-bot> [--to <받는-bot>]] [--attach <파일-경로>]... [--reply-to <항목-ID> [--quote <인용>]] [--wait] [--timeout <초>] [<메시지>]
+  grokbot agent-send --from <보내는-bot> --to <받는-bot> [--reply-to <항목-ID>] [--wait] [--timeout <초>] <메시지>
+  grokbot wait [--agent <이름-또는-ID>] [--nonce <nonce>] [--timeout <초>]
+  grokbot tail [--agent <이름-또는-ID>] [--limit <개수>]
+  grokbot stop [--agent <이름-또는-ID>]
+  grokbot pending [--agent <이름-또는-ID>]
+  grokbot reply [--agent <이름-또는-ID>] [--entry <항목-ID>] [--wait] [--timeout <초>] <옵션-또는-텍스트>
+  grokbot allow [--agent <이름-또는-ID>] [--entry <항목-ID>] [--always] [--wait] [--timeout <초>]
+  grokbot deny [--agent <이름-또는-ID>] [--entry <항목-ID>] [--wait] [--timeout <초>]
+  grokbot health
+  grokbot call [--backend] <명령> [--body <JSON>] [--unsafe]
+
+전역 옵션
+  --config <경로>     TOML 설정 파일 경로 (기본값: ~/.grokbot/config.toml, 또는 GROKBOT_CONFIG)
+  --proxy <프록시>    이 명령에 한해 프록시 재정의 (http://127.0.0.1:10808, socks5://127.0.0.1:10808, direct, system, env, auto)
+  --lang <언어>       표시 언어 설정 (예: en, zh-CN, ko, auto; GROKBOT_LANG 또는 config.toml 지원)
+  --debug             stderr에 디버그 로그 출력 (GROKBOT_DEBUG 지원; --json 또는 GROKBOT_LOG_FORMAT=json 시 JSONL 출력)
+  --log-level <레벨>  로그 레벨 설정 (silent, warn, debug; GROKBOT_LOG_LEVEL 또는 config.toml 지원)
+  --json              JSON 형식으로 출력
+
+참고
+  자격 증명은 로그인된 로컬 Grok Bot 앱에서 읽어 오며 액세스 토큰은 출력하지 않습니다.
+  agents와 create는 각각 별칭 list와 new를 지원합니다.
+  * 표시가 있는 세션은 데스크톱 앱에서 마지막으로 선택한 bot입니다. --agent(또는 -a)로 대상 bot을 지정하세요.
+  --wait는 현재 턴이 끝날 때까지 대기합니다(기본값: --timeout 180s). 대기 중인 옵션이나 승인 카드가 나타나면 조기 반환하고 목록을 표시합니다.
+  allow는 기본적으로 이번 작업만 승인합니다. 유사한 작업을 영구적으로 허용하려면 --always를 지정하세요. deny는 이번 작업을 거부합니다.
+'''
+
+[template_config]
+other = '''# Grok Bot CLI 설정 파일
+# 기본 경로: ~/.grokbot/config.toml
+# --config <경로> 또는 GROKBOT_CONFIG 환경 변수로도 지정 가능
+
+# Grok Bot 데스크톱 데이터 디렉터리 (비워 두면 OS 기본값 사용: Windows %APPDATA%\Grok Bot, macOS ~/Library/Application Support/Grok Bot, Linux $XDG_CONFIG_HOME/Grok Bot 또는 ~/.config/Grok Bot)
+app_data_dir = ""
+
+# 백엔드 Connect RPC 엔드포인트 URL
+backend_url = "https://api2.cursor.sh"
+
+# 표시 언어: 비워 두거나 "auto"로 설정하면 OS 로캘을 따름 (미지원 시 "en"으로 폴백)
+# --lang <언어> 또는 GROKBOT_LANG 환경 변수로도 재정의 가능
+lang = ""
+
+# 로그 레벨: 비워 두면 release 빌드에서는 "warn", debug 빌드에서는 "debug"가 기본값
+# 값: "silent" (로그 없음), "warn" (폴백, 내용 누락, 다시 쓰기 실패, 대기 시간 초과/오류), "debug" (요청 및 스트림 상세 정보)
+# --debug, --log-level <레벨> 또는 GROKBOT_DEBUG / GROKBOT_LOG_LEVEL로도 재정의 가능 (형식은 GROKBOT_LOG_FORMAT=text|json으로 지정)
+log_level = ""
+
+[proxy]
+# 프록시 모드:
+#   "auto"   - 아래 url이 설정된 경우 사용하고, 비어 있으면 HTTPS_PROXY / ALL_PROXY / HTTP_PROXY, Windows 시스템 프록시 및 일반적인 로컬 프록시 포트 확인 (기본값)
+#   "fixed"  - 항상 아래 url (또는 별도 backend / gateway 재정의) 사용
+#   "system" - Windows 시스템 프록시만 읽기 (HKCU Internet Settings)
+#   "env"    - HTTPS_PROXY / ALL_PROXY / HTTP_PROXY / NO_PROXY 환경 변수만 사용
+#   "direct" - 프록시 없이 직접 연결
+mode = "auto"
+
+# 일반 프록시 URL; http://, https://, socks5://, socks5h:// 지원
+# 예: "http://127.0.0.1:10808" 또는 "socks5://127.0.0.1:10808"
+url = ""
+
+# 선택 사항: backend와 gateway에 각각 별도 프록시 지정 (mode 및 url보다 우선 적용)
+# 프록시 URL 또는 "direct" / "system" / "env" 입력 가능. 비워 두면 위의 일반 설정 사용
+# backend는 api2.cursor.sh 대상, gateway는 EnsureSandBox가 반환한 샌드박스 게이트웨이 대상
+backend = ""
+gateway = ""
+
+# 쉼표 또는 세미콜론으로 구분된 우회 목록 (도메인, .접미사, IP, CIDR, 127.*, <local>)
+no_proxy = "localhost,127.0.0.1,::1"
+'''
+
+[err_invalid_locale]
+other = "지원하지 않는 언어 {{.Value}} (\"auto\" 또는 다음 중 하나여야 함: {{.Supported}})"
+
+[err_invalid_locale_source]
+other = "잘못된 {{.Target}} 언어 {{.Value}} (\"auto\" 또는 다음 중 하나여야 함: {{.Supported}})"
+
+[err_wait_session_uninitialized]
+other = "대기 세션이 초기화되지 않았습니다."
+
+[turn_timeout_notice]
+other = "대기 시간이 초과되었습니다(원격 작업은 중단되지 않고 계속 실행 중입니다). 현재까지 수신된 출력:"
+
+[turn_timeout_hint_nonce]
+other = "나중에 grokbot wait --nonce {{.Nonce}} 명령으로 이어서 결과를 받을 수 있습니다."
+
+[turn_timeout_hint_no_nonce]
+other = "나중에 grokbot wait, grokbot pending 또는 grokbot tail 명령으로 최신 상태와 결과를 확인하세요."
+
+[turn_needs_you_notice]
+other = "현재 턴이 대기 중인 사용자 요청으로 인해 일시 중지되었습니다:"
+
+[turn_failure_notice]
+other = "현재 턴 실패: {{.Summary}}"
+
+[cmd_config_init_done]
+other = "기본 설정 파일을 생성했습니다: {{.Path}}"
+
+[config_state_uncreated]
+other = "미생성 (기본값 사용 중; grokbot config init 실행으로 생성)"
+
+[config_state_loaded]
+other = "로드됨"
+
+[config_line_config]
+other = "설정               {{.Path}} ({{.State}})"
+
+[config_line_data]
+other = "데이터             {{.AppDataDir}}"
+
+[config_line_backend]
+other = "백엔드             {{.BackendURL}}"
+
+[config_line_language]
+other = "언어               {{.Locale}}  [{{.Source}}]"
+
+[config_line_log]
+other = "로그               {{.Level}}  [{{.Source}}]"
+
+[config_line_proxy_mode]
+other = "프록시 모드        {{.Mode}}"
+
+[config_line_proxy_backend]
+other = "백엔드 프록시      {{.Proxy}}  [{{.Source}}]"
+
+[config_line_proxy_gateway]
+other = "게이트웨이 프록시  {{.Proxy}}  [{{.Source}}]"
+
+[unknown]
+other = "알 수 없음"
+
+[whoami_no_email]
+other = "(이메일 없음)"
+
+[whoami_line_account]
+other = "계정  {{.Email}}"
+
+[whoami_line_team]
+other = "팀    {{.TeamID}}"
+
+[whoami_line_expires]
+other = "만료  {{.Expires}}"
+
+[usage_create]
+other = "사용법: grokbot create <이름> [설명]"
+
+[cmd_create_done]
+other = "생성됨: {{.Name}}  {{.ID}}"
+
+[box_token_missing]
+other = "없음"
+
+[box_token_ready]
+other = "있음"
+
+[box_line_host]
+other = "호스트    {{.Host}}"
+
+[box_line_state]
+other = "상태      {{.State}}"
+
+[box_line_cluster]
+other = "클러스터  {{.Cluster}}"
+
+[box_line_token]
+other = "토큰      {{.Token}}"
+
+[health_ok]
+other = "게이트웨이 정상"
+
+[health_unhealthy]
+other = "게이트웨이 비정상"
+
+[err_agent_send_missing_from]
+other = "--from <보내는-bot>으로 보내는 bot을 지정해야 합니다."
+
+[err_agent_send_missing_to]
+other = "--to 또는 --agent로 받는 bot을 지정해야 합니다."
+
+[err_agent_send_no_attach]
+other = "bot 간 메시지에는 첨부 파일을 지원하지 않습니다. --attach를 제거하세요."
+
+[err_agent_send_no_quote]
+other = "bot 간 메시지에는 --quote를 지원하지 않습니다."
+
+[err_missing_message_text]
+other = "보낼 메시지를 입력하세요."
+
+[err_agent_send_refused]
+other = "백엔드가 bot 메시지 전송을 거부했습니다: {{.Code}}"
+
+[cmd_agent_send_done]
+other = "{{.From}}에서 {{.To}}(으)로 전송됨 ({{.Code}})"
+
+[err_delete_missing_target]
+other = "삭제할 대상을 지정해야 합니다: grokbot delete --agent <이름-또는-ID>"
+
+[cmd_delete_done]
+other = "삭제됨: {{.Name}}"
+
+[cmd_stop_done]
+other = "중지됨: {{.Name}}"
+
+[cmd_stop_not_running]
+other = "{{.Name}}은(는) 실행 중이 아닙니다"
+
+[err_widget_invalid_option]
+other = "잘못된 옵션입니다. 선택 가능한 값: {{.Options}}"
+
+[usage_reply]
+other = "사용법: grokbot reply <옵션-또는-텍스트>"
+
+[err_reply_submit_failed]
+other = "제출 실패: {{.Reason}}"
+
+[err_reply_not_accepted]
+other = "제출 실패: 서버가 응답을 수락하지 않았습니다."
+
+[cmd_reply_done]
+other = "응답함: {{.Value}}"
+
+[err_card_desktop_only]
+other = "이 승인 요청은 Grok Bot 데스크톱 앱에서 처리해야 합니다."
+
+[err_card_missing_request_id]
+other = "이 요청에는 requestId가 없어 제출할 수 없습니다."
+
+[err_approval_refused]
+other = "서버가 승인 요청을 거부했습니다: {{.Reason}}"
+
+[err_approval_not_accepted]
+other = "서버가 승인 요청을 수락하지 않았습니다."
+
+[cmd_allow_done]
+other = "허용됨: {{.EntryID}} ({{.Resolution}})"
+
+[cmd_deny_done]
+other = "거부됨: {{.EntryID}} ({{.Resolution}})"
+
+[err_attach_empty_path]
+other = "--attach에 유효한 파일 경로를 지정하세요."
+
+[err_send_empty]
+other = "메시지 내용을 입력하거나 --attach로 첨부 파일을 지정하세요."
+
+[err_quote_requires_reply_to]
+other = "--quote는 --reply-to와 함께 사용해야 합니다."
+
+[err_send_failed_reason]
+other = "메시지 전송 실패: {{.Reason}}"
+
+[err_send_failed]
+other = "메시지 전송에 실패했습니다."
+
+[err_send_unknown_delivery]
+other = "백엔드가 알 수 없는 전송 상태를 반환했습니다: {{.Delivery}}"
+
+[err_send_rejected_code]
+other = "서버가 메시지를 거부했습니다: {{.Code}}"
+
+[err_send_rejected]
+other = "서버가 메시지를 거부했습니다."
+
+[err_send_unconfirmed]
+other = "서버가 메시지 전송을 확인하지 않았습니다."
+
+[cmd_send_done]
+other = "{{.Name}}에 전송됨"
+
+[usage_call_backend]
+other = "사용법: grokbot call --backend <메서드> [--body <JSON>] [--unsafe]"
+
+[usage_call]
+other = "사용법: grokbot call [--backend] <명령> [--body <JSON>] [--unsafe]"
+
+[err_call_unsafe_backend]
+other = "백엔드 메서드 {{.Name}}은(는) 서버 상태를 변경하거나 민감한 자격 증명을 읽습니다. 실행하려면 --unsafe를 지정하세요."
+
+[err_call_unsafe_gateway]
+other = "명령 {{.Name}}은(는) 호스트 상태나 자격 증명을 변경합니다. 실행하려면 --unsafe를 지정하세요."
+
+[err_body_invalid_json]
+other = "--body가 올바른 JSON이 아닙니다."
+
+[err_body_must_be_object]
+other = "--backend 호출 시 --body는 JSON 객체여야 합니다."
+
+[err_flag_empty]
+other = "{{.Flag}} 값은 비워 둘 수 없습니다."
+
+[err_canceled]
+other = "작업이 취소되었습니다."
+
+[err_timeout_out_of_range]
+other = "--timeout 값이 허용 범위를 벗어났습니다."
+
+[err_unknown_command]
+other = "알 수 없는 명령: {{.Command}}. 사용법은 grokbot help를 실행하세요."
+
+[err_flag_invalid_bool]
+other = "{{.Flag}} 값이 잘못되었습니다: {{.Value}} (예상값: true, false)."
+
+[err_flag_unknown]
+other = "알 수 없는 플래그: {{.Flag}}."
+
+[err_flag_missing_value]
+other = "플래그 {{.Flag}}에 값이 필요합니다."
+
+[err_flag_positive_int]
+other = "--{{.Flag}}는 양의 정수여야 합니다."
+
+[err_flag_positive_float]
+other = "--{{.Flag}}는 양수여야 합니다."
+
+[err_home_dir_unknown]
+other = "사용자 홈 디렉터리를 확인할 수 없습니다. --config로 설정 파일 경로를 지정하세요."
+
+[err_config_read]
+other = "설정 파일 {{.Path}}을(를) 읽을 수 없습니다: {{.Err}}"
+
+[err_config_parse]
+other = "설정 파일 {{.Path}} 파싱 실패: {{.Err}}"
+
+[err_config_unknown_keys]
+other = "설정 파일 {{.Path}}에 알 수 없는 키가 포함되어 있습니다: {{.Keys}}"
+
+[err_config_lang]
+other = "lang: {{.Err}}"
+
+[err_config_log_level]
+other = "log_level: {{.Err}}"
+
+[err_proxy_flag_invalid]
+other = "잘못된 --proxy 값: {{.Err}}"
+
+[err_proxy_mode_invalid]
+other = "잘못된 proxy.mode: {{.Value}} (예상값: auto, fixed, system, env, direct)"
+
+[err_proxy_url_invalid]
+other = "잘못된 proxy.url: {{.Err}}"
+
+[err_proxy_fixed_requires_url]
+other = "proxy.mode가 \"fixed\"인 경우 proxy.url(또는 proxy.backend / proxy.gateway)이 필요합니다."
+
+[err_proxy_target_invalid]
+other = "잘못된 {{.Field}}: {{.Err}}"
+
+[err_config_exists]
+other = "설정 파일이 이미 존재합니다: {{.Path}} (덮어쓰려면 --force 지정)"
+
+[err_config_mkdir]
+other = "설정 디렉터리 생성 실패: {{.Err}}"
+
+[err_config_write]
+other = "설정 파일 쓰기 실패: {{.Err}}"
+
+[err_log_level_invalid]
+other = "잘못된 로그 레벨 {{.Value}} (예상값: silent, warn, debug)"
+
+[err_env_debug_invalid]
+other = "잘못된 GROKBOT_DEBUG 값: {{.Value}} (예상값: 0, 1, true, false, json)"
+
+[err_env_log_level]
+other = "잘못된 GROKBOT_LOG_LEVEL: {{.Err}}"
+
+[err_flag_log_level]
+other = "잘못된 --log-level: {{.Err}}"
+
+[err_env_log_format_invalid]
+other = "잘못된 GROKBOT_LOG_FORMAT 값: {{.Value}} (예상값: text, json)"
+
+[err_proxy_empty]
+other = "프록시 URL이 비어 있습니다"
+
+[err_proxy_invalid_format]
+other = "프록시 URL 형식이 잘못되었습니다"
+
+[err_proxy_unsupported_scheme]
+other = "지원하지 않는 프록시 스키마 {{.Scheme}} (지원: http, https, socks5, socks5h)"
+
+[err_proxy_missing_host]
+other = "프록시 URL에 호스트 이름이 없습니다"
+
+[err_proxy_env_invalid]
+other = "환경 변수 {{.Var}}의 프록시 URL이 잘못되었습니다: {{.Err}}"
+
+[err_proxy_windows_invalid]
+other = "Windows 시스템 프록시 URL이 잘못되었습니다: {{.Err}}"
+
+[err_no_agents_available]
+other = "사용 가능한 bot이 없습니다. grokbot create 또는 Grok Bot 데스크톱 앱에서 생성하세요."
+
+[err_multiple_agents_no_default]
+other = "사용 가능한 bot이 여러 개 있으며 데스크톱 앱에서 선택된 기본값이 없습니다. --agent <이름-또는-ID>로 지정하세요."
+
+[err_ambiguous_agent_id]
+other = "{{.Query}}와 일치하는 bot이 여러 개입니다. ID로 대상을 지정하세요."
+
+[err_ambiguous_agent_exact_or_id]
+other = "{{.Query}}와 일치하는 bot이 여러 개입니다. 전체 이름 또는 ID를 지정하세요."
+
+[err_agent_not_found]
+other = "{{.Query}}와 일치하는 bot을 찾을 수 없습니다. 사용 가능한 bot 목록은 grokbot agents를 실행하세요."
+
+[agent_state_running]
+other = "실행 중"
+
+[agent_state_pending]
+other = "대기 중"
+
+[agent_state_idle]
+other = "유휴"
+
+[agent_badge_group]
+other = "[그룹] "
+
+[agents_empty]
+other = "사용 가능한 세션이 없습니다."
+
+[agent_unnamed]
+other = "(이름 없음)"
+
+[agent_list_row]
+other = "{{.Mark}} {{.Badge}}{{.Name}}\t{{.State}}\t읽지 않음 {{.Unread}}\t{{.ID}}"
+
+[card_title_widget]
+other = "옵션 선택"
+
+[card_title_local_tool]
+other = "로컬 도구 권한"
+
+[card_title_auto_review]
+other = "승인 필요"
+
+[card_title_desktop]
+other = "데스크톱 승인"
+
+[card_heading_with_author]
+other = "{{.Index}}. {{.Title}} ({{.Author}})  {{.EntryID}}"
+
+[cards_none]
+other = "대기 중인 요청이 없습니다."
+
+[err_cards_none]
+other = "대기 중인 요청이 없습니다."
+
+[err_card_not_found]
+other = "항목 {{.EntryID}}을(를) 찾을 수 없습니다."
+
+[err_cards_multiple]
+other = "대기 중인 요청이 여러 개 있습니다. grokbot pending으로 목록을 확인한 뒤 --entry <ID>로 지정하세요."
+
+[speaker_bot_pair]
+other = "bot {{.From}} -> {{.To}}"
+
+[speaker_from_bot]
+other = "bot {{.From}}에서"
+
+[speaker_to_bot]
+other = "bot {{.To}}(으)로"
+
+[speaker_user]
+other = "사용자"
+
+[attachment_unnamed_file]
+other = "이름 없는 파일"
+
+[attachment_line]
+other = "[첨부] {{.Name}}{{.Dim}}"
+
+[attachment_line_path]
+other = "[첨부] {{.Name}}{{.Dim}}  {{.Path}}"
+
+[attachment_alt_line]
+other = "설명: {{.Alt}}"
+
+[attachment_unnamed_user]
+other = "이름 없는 첨부 파일"
+
+[speaker_notice]
+other = "시스템 알림"
+
+[visualization_title]
+other = "[차트] {{.Title}}"
+
+[visualization_empty]
+other = "[차트]"
+
+[widget_replied]
+other = "응답함: {{.Answer}}"
+
+[tail_empty]
+other = "(표시할 메시지 없음)"
+
+[turn_no_new_text]
+other = "(이번 턴에 새로운 텍스트 응답 없음)"
+
+[err_use_box_too_many_uploads]
+other = "동시 업로드 수가 너무 많습니다. 나중에 다시 시도하세요"
+
+[err_use_box_team_unavailable]
+other = "팀 환경을 사용할 수 없습니다"
+
+[err_use_box_computer_unreachable]
+other = "호스트에 연결할 수 없습니다"
+
+[err_use_box_server_write_failed]
+other = "서버가 첨부 파일을 쓰지 못했습니다"
+
+[err_attach_refusal_too_large]
+other = "파일 크기가 제한을 초과했습니다"
+
+[err_attach_refusal_agent_full]
+other = "이 세션의 첨부 파일 저장 공간이 가득 찼습니다"
+
+[err_attach_refusal_expired]
+other = "업로드 세션이 만료되었습니다"
+
+[err_attach_refusal_incomplete]
+other = "업로드 파트가 불완전합니다"
+
+[err_attach_refusal_size_mismatch]
+other = "업로드된 크기가 선언된 크기와 일치하지 않습니다"
+
+[err_attach_refusal_not_an_image]
+other = "올바른 이미지 파일이 아닙니다"
+
+[err_attach_refusal_target_changed]
+other = "대상 세션이 변경되었습니다"
+
+[err_attach_refusal_unsupported_type]
+other = "지원하지 않는 파일 형식입니다"
+
+[err_error_code]
+other = "오류 코드 {{.Code}}"
+
+[err_attach_missing_put_url]
+other = "오브젝트 스토리지 업로드 URL이 없습니다."
+
+[err_attach_chunks_no_path]
+other = "백엔드 청크 업로드가 첨부 파일 경로를 반환하지 않았습니다."
+
+[err_attach_presign_single]
+other = "첨부 파일 {{.File}}의 업로드 URL을 가져오지 못했습니다: {{.Err}}"
+
+[err_attach_put_failed]
+other = "첨부 파일 {{.File}}을(를) 오브젝트 스토리지에 업로드하지 못했습니다: {{.Err}}"
+
+[err_attach_presign_parts]
+other = "첨부 파일 {{.File}}의 멀티파트 업로드 URL을 가져오지 못했습니다: {{.Err}}"
+
+[err_attach_refused]
+other = "백엔드가 첨부 파일 {{.File}} 업로드를 거부했습니다: {{.Reason}}"
+
+[err_attach_missing_part_url]
+other = "백엔드가 첨부 파일 {{.File}}의 파트 {{.Part}} 업로드 URL을 반환하지 않았습니다."
+
+[err_attach_put_part_failed]
+other = "첨부 파일 {{.File}}의 파트 {{.Part}}를 오브젝트 스토리지에 업로드하지 못했습니다: {{.Err}}"
+
+[err_attach_stat]
+other = "첨부 파일 {{.Path}}의 상태를 확인할 수 없습니다: {{.Err}}"
+
+[err_attach_is_dir]
+other = "첨부 파일 경로는 디렉터리일 수 없습니다: {{.Path}}"
+
+[err_attach_too_large]
+other = "첨부 파일 {{.Path}}이(가) 256 MiB 크기 제한을 초과했습니다."
+
+[err_attach_invalid_name]
+other = "잘못된 첨부 파일 이름: {{.Path}}"
+
+[err_attach_read]
+other = "첨부 파일 {{.Path}} 읽기 실패: {{.Err}}"
+
+[err_attach_begin]
+other = "첨부 파일 {{.File}} 업로드 시작 실패: {{.Err}}"
+
+[err_request_refused]
+other = "요청이 거부되었습니다"
+
+[err_attach_chunk_failed]
+other = "첨부 파일 {{.File}} 업로드 실패: {{.Err}}"
+
+[err_attach_unsupported_mode]
+other = "백엔드가 지원하지 않는 첨부 파일 업로드 모드를 반환했습니다: {{.Mode}}"
+
+[err_attach_403_fallback]
+other = "첨부 파일 {{.File}}의 오브젝트 스토리지 업로드가 HTTP 403을 반환했고 백엔드 청크 업로드 폴백도 실패했습니다: {{.Err}}"
+
+[err_attach_complete]
+other = "첨부 파일 {{.File}} 업로드 완료 처리 실패: {{.Err}}"
+
+[err_attach_save_refused]
+other = "백엔드가 첨부 파일 {{.File}} 저장을 거부했습니다: {{.Reason}}"
+
+[err_attach_missing_alias]
+other = "백엔드가 첨부 파일 {{.File}}의 저장 경로를 반환하지 않았습니다."
+
+[err_response_too_large]
+other = "응답 본문이 크기 제한({{.Limit}}바이트)을 초과했습니다."
+
+[err_server_refused]
+other = "서버가 요청을 거부했습니다"
+
+[err_colon_prefix]
+other = "{{.Prefix}}: "
+
+[err_request_failed_prefix]
+other = "{{.Target}} 요청 실패: "
+
+[err_prefix_read_response]
+other = "{{.Prefix}}: 응답 읽기 실패: "
+
+[err_read_response_prefix]
+other = "{{.Target}} 응답 읽기 실패: "
+
+[err_connect_host_prefix]
+other = "Grok Bot 호스트에 연결할 수 없습니다"
+
+[err_target_failed_detail]
+other = "{{.Target}} 실패: {{.Detail}}"
+
+[err_request_failed_simple]
+other = "{{.Target}} 요청 실패"
+
+[err_host_connect_detail]
+other = "Grok Bot 호스트에 연결할 수 없습니다: {{.Detail}}"
+
+[err_missing_gateway_url]
+other = "백엔드가 Grok Bot 게이트웨이 URL을 반환하지 않았습니다."
+
+[box_invalid_host]
+other = "(잘못된 호스트)"
+
+[err_stream_frame_too_large]
+other = "백엔드 스트림 프레임이 크기 제한을 초과했습니다."
+
+[err_stream_unsupported_flags]
+other = "백엔드 스트림에 지원하지 않는 프레임 플래그가 포함되어 있습니다: 0x{{.Flags}}"
+
+[err_stream_decompress]
+other = "백엔드 스트림 프레임 압축 해제 실패: {{.Err}}"
+
+[err_stream_decompress_read]
+other = "압축 해제된 백엔드 스트림 프레임 읽기 실패: {{.Err}}"
+
+[err_stream_decompress_verify]
+other = "압축 해제된 백엔드 스트림 프레임 검증 실패: {{.Err}}"
+
+[err_stream_json_parse]
+other = "백엔드 스트림 프레임의 JSON 파싱 실패: {{.Err}}"
+
+[err_missing_backend_params]
+other = "백엔드 연결 매개변수가 누락되었습니다."
+
+[err_missing_watch_agent_ids]
+other = "감시할 대상 세션 ID가 누락되었습니다."
+
+[err_connect_prefix]
+other = "{{.Target}} 연결 실패: "
+
+[err_connect_detail]
+other = "{{.Target}} 연결 실패: {{.Detail}}"
+
+[err_stream_stalled]
+other = "백엔드 이벤트 스트림이 정지되어 다시 연결하는 중입니다."
+
+[err_sse_connect_http]
+other = "/events 연결 실패 (HTTP {{.Status}}): {{.Detail}}"
+
+[err_sse_event_too_large]
+other = "게이트웨이 SSE 이벤트가 크기 제한({{.Limit}}바이트)을 초과했습니다."
+
+[card_desktop_fallback_detail]
+other = "이 요청은 Grok Bot 데스크톱 앱에서 처리해야 합니다."
+
+[turn_failure_default]
+other = "턴이 실패했습니다."
+
+[err_base64_empty]
+other = "빈 콘텐츠"
+
+[err_base64_decode]
+other = "Base64 디코딩 실패"
+
+[err_no_gateway_or_backend]
+other = "사용 가능한 게이트웨이나 백엔드 연결이 없습니다."
+
+[err_delete_no_gateway]
+other = "{{.Name}} 삭제 실패: 로컬 레코드를 제거하기 위해 샌드박스 게이트웨이에 연결할 수 없습니다."
+
+[err_delete_gateway_refused]
+other = "{{.Name}} 삭제 실패: 게이트웨이가 삭제 요청을 거부했습니다."
+
+[err_delete_failed_err]
+other = "{{.Name}} 삭제 실패: {{.Err}}"
+
+[err_delete_still_present]
+other = "{{.Name}} 삭제 실패: bot이 목록에 여전히 남아 있습니다."
+
+[err_secrets_plaintext]
+other = "암호화되지 않은 자격 증명 형식은 읽을 수 없습니다."
+
+[err_secrets_invalid_scope]
+other = "자격 증명 범위 형식이 잘못되었습니다."
+
+[err_secrets_missing_decryptor]
+other = "로컬 자격 증명 복호화기가 없습니다."
+
+[err_secrets_unsupported_file_key]
+other = "자격 증명이 지원하지 않는 파일 키에 바인딩되어 있습니다."
+
+[err_secrets_missing_encryptor]
+other = "로컬 자격 증명 암호화기가 없습니다."
+
+[err_secrets_missing_field]
+other = "암호화된 자격 증명 필드가 누락되었습니다"
+
+[err_secrets_unsupported_version]
+other = "지원하지 않는 Grok Bot 로컬 자격 증명 버전입니다."
+
+[err_secrets_parse_accounts]
+other = "Grok Bot 계정 데이터를 파싱할 수 없습니다. 데스크톱 앱에서 다시 로그인하세요."
+
+[err_secrets_not_found]
+other = "Grok Bot 로그인 데이터를 찾을 수 없습니다. 먼저 데스크톱 앱에서 로그인하세요."
+
+[err_secrets_read]
+other = "Grok Bot 로그인 데이터를 읽을 수 없습니다: {{.Err}}"
+
+[err_secrets_invalid_format]
+other = "Grok Bot 로그인 데이터 형식이 잘못되었습니다."
+
+[err_secrets_no_active_account]
+other = "로그인된 Grok Bot 계정이 없습니다. 먼저 데스크톱 앱에서 로그인하세요."
+
+[err_secrets_writeback_missing]
+other = "로컬 자격 증명 파일이 더 이상 존재하지 않아 갱신된 토큰 다시 쓰기를 건너뜁니다."
+
+[err_secrets_writeback_read]
+other = "로컬 자격 증명 파일을 읽을 수 없어 갱신된 토큰 다시 쓰기를 건너뜁니다: {{.Err}}"
+
+[err_secrets_writeback_format]
+other = "로컬 자격 증명 파일 형식이 잘못되어 갱신된 토큰 다시 쓰기를 건너뜁니다."
+
+[err_secrets_writeback_account_removed]
+other = "현재 계정이 로컬 자격 증명에서 제거되어 갱신된 토큰 다시 쓰기를 건너뜁니다."
+
+[err_secrets_writeback_multi_account]
+other = "로컬 자격 증명이 다중 계정 형식으로 전환되어 갱신된 토큰 다시 쓰기를 건너뜁니다."
+
+[err_secrets_missing_path]
+other = "로컬 자격 증명 파일 경로가 누락되었습니다."
+
+[err_session_missing]
+other = "로그인 세션이 없습니다."
+
+[err_session_expired]
+other = "세션이 만료되었습니다. Grok Bot 데스크톱 앱을 열어 다시 로그인하세요."
+
+[err_session_dpop]
+other = "리프레시 토큰이 데스크톱 DPoP로 보호되어 있으며 만료되었습니다. Grok Bot 데스크톱 앱을 열어 세션을 갱신하세요."
+
+[err_session_no_refresh_token]
+other = "세션에 리프레시 토큰이 없습니다. Grok Bot 데스크톱 앱을 열어 다시 로그인하세요."
+
+[err_refresh_request_prefix]
+other = "토큰 갱신 요청 실패: "
+
+[err_refresh_read_prefix]
+other = "토큰 갱신 응답 읽기 실패: "
+
+[err_refresh_http_failed]
+other = "세션이 만료되었고 토큰 갱신에도 실패했습니다 (HTTP {{.Status}}). Grok Bot 데스크톱 앱을 열어 다시 로그인하세요."
+
+[err_refresh_invalid_response]
+other = "토큰 갱신에서 파싱할 수 없는 응답이 반환되었습니다. Grok Bot 데스크톱 앱을 열어 다시 로그인하세요."
+
+[err_refresh_revoked]
+other = "서버가 세션을 해지했습니다. Grok Bot 데스크톱 앱을 열어 다시 로그인하세요."
+
+[err_refresh_missing_access]
+other = "토큰 갱신 응답에 새 액세스 토큰이 포함되지 않았습니다. Grok Bot 데스크톱 앱을 열어 다시 로그인하세요."
+
+[platform_macos_keychain]
+other = "macOS 키체인"
+
+[err_platform_unsupported_appdata]
+other = "이 플랫폼에서는 Grok Bot 데이터 디렉터리 자동 조회를 지원하지 않습니다. 설정에서 app_data_dir를 지정하세요."
+
+[err_platform_unsupported_secrets]
+other = "이 플랫폼에서는 암호화된 Grok Bot 로컬 자격 증명 읽기를 지원하지 않습니다."
+
+[err_platform_dpapi_empty_key]
+other = "Grok Bot 로컬 암호화 키가 비어 있습니다."
+
+[err_platform_dpapi_unprotect]
+other = "현재 Windows 사용자가 DPAPI로 Grok Bot 로컬 키를 복호화할 수 없습니다. Grok Bot에 로그인할 때 사용한 것과 동일한 Windows 계정으로 실행하세요."
+
+[err_platform_key_length]
+other = "Grok Bot 로컬 키 길이가 올바르지 않습니다."
+
+[err_platform_windows_appdata]
+other = "Grok Bot 데이터 디렉터리를 찾을 수 없습니다: APPDATA 및 사용자 홈 디렉터리가 모두 설정되지 않았습니다."
+
+[err_platform_darwin_appdata]
+other = "Grok Bot 데이터 디렉터리를 찾을 수 없습니다: 사용자 홈 디렉터리를 알 수 없습니다."
+
+[err_platform_linux_appdata]
+other = "Grok Bot 데이터 디렉터리를 찾을 수 없습니다: XDG_CONFIG_HOME 및 사용자 홈 디렉터리가 모두 설정되지 않았습니다."
+
+[err_platform_missing_dpapi]
+other = "Windows DPAPI 복호화 함수가 없습니다."
+
+[err_platform_read_local_state]
+other = "Grok Bot Local State를 읽을 수 없습니다: {{.Err}}"
+
+[err_platform_missing_encrypted_key]
+other = "Grok Bot Local State에 암호화된 키가 없습니다."
+
+[err_platform_bad_key_base64]
+other = "Grok Bot 암호화 키의 Base64 형식이 잘못되었습니다."
+
+[err_platform_unsupported_key_format]
+other = "지원하지 않는 Grok Bot 키 암호화 형식입니다 (DPAPI 필요)."
+
+[err_platform_cred_base64]
+other = "자격 증명의 Base64 디코딩에 실패했습니다."
+
+[err_platform_cred_v10]
+other = "자격 증명이 예상되는 v10 암호화 형식과 일치하지 않습니다."
+
+[err_platform_cred_gcm]
+other = "AES-256-GCM으로 자격 증명을 복호화하지 못했습니다."
+
+[err_platform_missing_keyring_reader]
+other = "시스템 키링 리더가 없습니다."
+
+[err_platform_keyring_empty]
+other = "시스템 키링이 빈 비밀번호를 반환했습니다."
+
+[err_platform_cred_format]
+other = "자격 증명이 예상되는 암호화 형식과 일치하지 않습니다."
+
+[err_platform_cred_length]
+other = "자격 증명 암호문 길이가 잘못되었습니다."
+
+[err_platform_cred_cbc_utf8]
+other = "AES-128-CBC로 복호화된 자격 증명 출력이 잘못되었습니다."
+
+[err_platform_cred_cbc]
+other = "AES-128-CBC로 자격 증명을 복호화하지 못했습니다."
+
+[err_platform_keyring_timeout]
+other = "{{.Source}}에서 Grok Bot 암호화 비밀번호를 읽는 중 시간이 초과되었습니다."
+
+[err_platform_keyring_missing_tool]
+other = "{{.Tool}}을(를) 찾을 수 없어 {{.Source}}에서 Grok Bot 암호화 비밀번호를 읽을 수 없습니다."
+
+[err_platform_keyring_read]
+other = "{{.Source}}에서 Grok Bot 암호화 비밀번호를 읽지 못했습니다. Grok Bot에 로그인되어 있고 키링이 잠금 해제되어 있는지 확인하세요."
+
+[err_platform_keyring_not_found]
+other = "{{.Source}}에서 Grok Bot 암호화 비밀번호를 찾을 수 없습니다."
+
+[asar_meeting_join_consent_notice]
+other = "Bot을 회의에 추가하기 전에 항상 참석자에게 확인하세요. 참석자는 Bot이 기록 중이라는 것을 볼 수 있습니다."
+
+[asar_card_title_meeting]
+other = "먼저 참석자에게 확인하세요"
+
+[asar_approval_sensitive_action]
+other = "민감한 작업"
+
+[asar_mcp_desc_with_server]
+other = "{{.ServerDisplayName}}(으)로 {{.Description}}"
+
+[asar_mcp_server_tool_dest]
+other = "대상 {{.DestinationHint}}: {{.ServerDisplayName}} 도구 {{.ToolName}} 사용"
+
+[asar_mcp_server_tool]
+other = "{{.ServerDisplayName}} 도구 {{.ToolName}} 사용"
+
+[asar_mcp_tool_dest]
+other = "대상 {{.DestinationHint}}: 연결된 서비스 도구 {{.ToolName}} 사용"
+
+[asar_mcp_tool]
+other = "연결된 서비스 도구 {{.ToolName}} 사용"
+
+[asar_mcp_server]
+other = "{{.ServerDisplayName}} 사용"
+
+[asar_mcp_default]
+other = "연결된 서비스 사용"
+
+[asar_shell_host_desc_wd]
+other = "내 컴퓨터에서 {{.Description}} (시작: {{.WorkingDirectory}})"
+
+[asar_shell_host_desc]
+other = "내 컴퓨터에서 {{.Description}}"
+
+[asar_shell_host_wd]
+other = "로컬 컴퓨터의 {{.WorkingDirectory}}에서 명령 실행"
+
+[asar_shell_host]
+other = "로컬 컴퓨터에서 명령 실행"
+
+[asar_shell_box_desc_wd]
+other = "Grok Bot의 컴퓨터에서 {{.Description}} (시작: {{.WorkingDirectory}})"
+
+[asar_shell_box_desc]
+other = "Grok Bot의 컴퓨터에서 {{.Description}}"
+
+[asar_shell_box_wd]
+other = "Grok Bot 컴퓨터의 {{.WorkingDirectory}}에서 명령 실행"
+
+[asar_shell_box]
+other = "Grok Bot 컴퓨터에서 명령 실행"
+
+[asar_phone_call]
+other = "{{.Destination}}(으)로 전화 걸기"
+
+[asar_phone_call_context]
+other = "통화에 컨텍스트 공유"
+
+[asar_meeting_schedule]
+other = "{{.Meeting}} 예약"
+
+[asar_meeting_join]
+other = "{{.Meeting}} 참여"
+
+[asar_meeting_instruction]
+other = "{{.Meeting}} 회의 지침 저장: “{{.Instruction}}”"
+
+[asar_approval_needed]
+other = "승인 필요: {{.Resolved}}"
+
+[asar_approval_claim_email]
+other = "{{.Address}} 등록에 승인이 필요해요"
+
+[asar_card_cookie_origin]
+other = "Bot이 기존 로그인을 사용하려고 해요"
+
+[asar_card_connector_grant]
+other = "이번 턴에 {{.Connector}} 허용"
+
+[asar_card_virtual_card]
+other = "{{.MerchantName}} 카드 승인"
+
+[asar_card_publish_proposal]
+other = "{{.Slug}}을(를) 게시할까요?"
+
+[asar_card_x_money]
+other = "X 앱에서 승인하세요"
+
+[asar_card_wallet_shop]
+other = "Shop에서 승인"
+
+[asar_card_credential_request_default]
+other = "1Password 접근 요청"

@@ -1,0 +1,6 @@
+interface:
+  display_name: "Grok Bot CLI Change Workflow"
+  short_description: "Coordinate grokbot-cli changes across upstream verification, Go checks, cloud testing, install, and docs sync"
+  default_prompt: "Use $change-workflow to implement and verify a change in grokbot-cli following repo rules, Go checks, coverage and cloud verification, install hygiene, and docs sync."
+policy:
+  allow_implicit_invocation: true

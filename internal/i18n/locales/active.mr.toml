@@ -1,0 +1,976 @@
+[list_separator]
+other = ", "
+
+[help_usage]
+other = '''grokbot — स्थानिक Grok Bot डेस्कटॉप सेशन पुन्हा वापरणारा CLI क्लायंट
+
+वापर
+  grokbot whoami
+  grokbot config [init [--force] | path]
+  grokbot box
+  grokbot agents
+  grokbot create <नाव> [वर्णन]
+  grokbot delete --agent <नाव-किंवा-ID>
+  grokbot send [--agent <नाव-किंवा-ID>] [--from <प्रेषक-bot> [--to <प्राप्तकर्ता-bot>]] [--attach <फाइल-पथ>]... [--reply-to <एंट्री-ID> [--quote <उद्धरण>]] [--wait] [--timeout <सेकंद>] [<संदेश>]
+  grokbot agent-send --from <प्रेषक-bot> --to <प्राप्तकर्ता-bot> [--reply-to <एंट्री-ID>] [--wait] [--timeout <सेकंद>] <संदेश>
+  grokbot wait [--agent <नाव-किंवा-ID>] [--nonce <nonce>] [--timeout <सेकंद>]
+  grokbot tail [--agent <नाव-किंवा-ID>] [--limit <संख्या>]
+  grokbot stop [--agent <नाव-किंवा-ID>]
+  grokbot pending [--agent <नाव-किंवा-ID>]
+  grokbot reply [--agent <नाव-किंवा-ID>] [--entry <एंट्री-ID>] [--wait] [--timeout <सेकंद>] <पर्याय-किंवा-मजकूर>
+  grokbot allow [--agent <नाव-किंवा-ID>] [--entry <एंट्री-ID>] [--always] [--wait] [--timeout <सेकंद>]
+  grokbot deny [--agent <नाव-किंवा-ID>] [--entry <एंट्री-ID>] [--wait] [--timeout <सेकंद>]
+  grokbot health
+  grokbot call [--backend] <कमांड> [--body <JSON>] [--unsafe]
+
+ग्लोबल पर्याय
+  --config <पथ>      TOML कॉन्फिग फाइलचा पथ (डिफॉल्ट ~/.grokbot/config.toml, किंवा GROKBOT_CONFIG)
+  --proxy <प्रॉक्सी>   या कमांडसाठी प्रॉक्सी ओव्हरराइड करा (http://127.0.0.1:10808, socks5://127.0.0.1:10808, direct, system, env, auto)
+  --lang <भाषा>      प्रदर्शन भाषा सेट करा (उदा. en, zh-CN, ja, auto; GROKBOT_LANG किंवा config.toml देखील चालते)
+  --debug            stderr वर डीबग लॉग लिहा (GROKBOT_DEBUG देखील चालते; --json किंवा GROKBOT_LOG_FORMAT=json सह JSONL आउटपुट)
+  --log-level <स्तर>  लॉग स्तर सेट करा (silent, warn, debug; GROKBOT_LOG_LEVEL किंवा config.toml देखील चालते)
+  --json             JSON फॉरमॅटमध्ये आउटपुट द्या
+
+टीपा
+  साइन-इन केलेल्या स्थानिक Grok Bot ॲपमधून क्रेडेंशियल्स वाचली जातात; ॲक्सेस टोकन कधीही प्रिंट केले जात नाहीत.
+  agents आणि create अनुक्रमे list आणि new ही टोपणनावे स्वीकारतात.
+  * ने चिन्हांकित केलेले सेशन डेस्कटॉप ॲपमध्ये शेवटचे निवडलेले bot आहे; --agent (किंवा -a) ने लक्ष्य bot निर्दिष्ट करा.
+  --wait सध्याचा टर्न पूर्ण होईपर्यंत प्रतीक्षा करते (डिफॉल्ट --timeout 180s); प्रलंबित पर्याय किंवा मंजुरी कार्ड आल्यास ते आधीच परत येऊन त्यांची यादी दाखवते.
+  allow डिफॉल्टनुसार फक्त या क्रियेला परवानगी देते; अशाच क्रियांसाठी कायमस्वरूपी परवानगी देण्यास --always पास करा; deny ही क्रिया नाकारते.
+'''
+
+[template_config]
+other = '''# Grok Bot CLI कॉन्फिगरेशन फाइल
+# डिफॉल्ट पथ: ~/.grokbot/config.toml
+# --config <पथ> किंवा GROKBOT_CONFIG एन्व्हायर्नमेंट व्हेरिएबलद्वारे देखील सेट करता येते
+
+# Grok Bot डेस्कटॉप डेटा डिरेक्टरी (OS डिफॉल्टसाठी रिकामे सोडा: Windows %APPDATA%\Grok Bot, macOS ~/Library/Application Support/Grok Bot, Linux $XDG_CONFIG_HOME/Grok Bot किंवा ~/.config/Grok Bot)
+app_data_dir = ""
+
+# बॅकएंड Connect RPC एंडपॉइंट URL
+backend_url = "https://api2.cursor.sh"
+
+# प्रदर्शन भाषा: OS लोकेल वापरण्यासाठी रिकामे सोडा किंवा "auto" सेट करा (असमर्थित असल्यास "en" वापरले जाईल)
+# --lang <भाषा> किंवा GROKBOT_LANG एन्व्हायर्नमेंट व्हेरिएबलद्वारे देखील ओव्हरराइड करता येते
+lang = ""
+
+# लॉग स्तर: रिकामे असल्यास release बिल्डमध्ये डिफॉल्ट "warn" आणि debug बिल्डमध्ये "debug" असते
+# मूल्ये: "silent" (लॉग नाहीत), "warn" (फॉलबॅक, गहाळ मजकूर, राइटबॅक अयशस्वी होणे आणि प्रतीक्षा टाइमआउट/त्रुटी), "debug" (विनंती आणि स्ट्रीम तपशील)
+# --debug, --log-level <स्तर>, किंवा GROKBOT_DEBUG / GROKBOT_LOG_LEVEL द्वारे देखील ओव्हरराइड करता येते (GROKBOT_LOG_FORMAT=text|json ने फॉरमॅट सेट करा)
+log_level = ""
+
+[proxy]
+# प्रॉक्सी मोड:
+#   "auto"   - खालील url सेट असल्यास ती वापरा; अन्यथा HTTPS_PROXY / ALL_PROXY / HTTP_PROXY, Windows सिस्टम प्रॉक्सी आणि सामान्य लोकल प्रॉक्सी पोर्ट तपासा (डिफॉल्ट)
+#   "fixed"  - नेहमी खालील url (किंवा वेगळे backend / gateway ओव्हरराइड) वापरा
+#   "system" - फक्त Windows सिस्टम प्रॉक्सी वाचा (HKCU Internet Settings)
+#   "env"    - फक्त HTTPS_PROXY / ALL_PROXY / HTTP_PROXY / NO_PROXY एन्व्हायर्नमेंट व्हेरिएबल्स वापरा
+#   "direct" - कोणत्याही प्रॉक्सीशिवाय थेट कनेक्ट करा
+mode = "auto"
+
+# सामान्य प्रॉक्सी URL; http://, https://, socks5://, socks5h:// समर्थित आहेत
+# उदाहरण: "http://127.0.0.1:10808" किंवा "socks5://127.0.0.1:10808"
+url = ""
+
+# वैकल्पिक: बॅकएंड आणि गेटवेसाठी वेगळे प्रॉक्सी निर्दिष्ट करा (mode आणि url पेक्षा अधिक प्राधान्य)
+# प्रॉक्सी URL, किंवा "direct" / "system" / "env" स्वीकारते; वरील सामान्य सेटिंग्ज वापरण्यासाठी रिकामे सोडा
+# backend हे api2.cursor.sh साठी आहे; gateway हे EnsureSandBox ने परत केलेल्या सँडबॉक्स गेटवेसाठी आहे
+backend = ""
+gateway = ""
+
+# स्वल्पविराम किंवा अर्धविरामाने वेगळी केलेली बायपास यादी (डोमेन, .suffix, IP, CIDR, 127.*, <local>)
+no_proxy = "localhost,127.0.0.1,::1"
+'''
+
+[err_invalid_locale]
+other = "असमर्थित भाषा {{.Value}} (\"auto\" किंवा यांपैकी एक अपेक्षित: {{.Supported}})"
+
+[err_invalid_locale_source]
+other = "अवैध {{.Target}} भाषा {{.Value}} (\"auto\" किंवा यांपैकी एक अपेक्षित: {{.Supported}})"
+
+[err_wait_session_uninitialized]
+other = "प्रतीक्षा सेशन सुरू झालेले नाही."
+
+[turn_timeout_notice]
+other = "प्रतीक्षा वेळ संपली (रिमोट कार्य अजूनही सुरू आहे आणि खंडित झालेले नाही); आतापर्यंत मिळालेले आउटपुट:"
+
+[turn_timeout_hint_nonce]
+other = "परिणाम मिळवणे सुरू ठेवण्यासाठी नंतर grokbot wait --nonce {{.Nonce}} चालवा."
+
+[turn_timeout_hint_no_nonce]
+other = "नवीनतम स्थिती आणि परिणाम तपासण्यासाठी नंतर grokbot wait, grokbot pending, किंवा grokbot tail चालवा."
+
+[turn_needs_you_notice]
+other = "प्रलंबित वापरकर्ता विनंत्यांमुळे सध्याचा टर्न थांबला आहे:"
+
+[turn_failure_notice]
+other = "सध्याचा टर्न अयशस्वी झाला: {{.Summary}}"
+
+[cmd_config_init_done]
+other = "डिफॉल्ट कॉन्फिग फाइल लिहिली: {{.Path}}"
+
+[config_state_uncreated]
+other = "तयार केलेली नाही (डिफॉल्ट वापरत आहे; तयार करण्यासाठी grokbot config init चालवा)"
+
+[config_state_loaded]
+other = "लोड केलेली"
+
+[config_line_config]
+other = "कॉन्फिग       {{.Path}} ({{.State}})"
+
+[config_line_data]
+other = "डेटा          {{.AppDataDir}}"
+
+[config_line_backend]
+other = "बॅकएंड         {{.BackendURL}}"
+
+[config_line_language]
+other = "भाषा         {{.Locale}}  [{{.Source}}]"
+
+[config_line_log]
+other = "लॉग          {{.Level}}  [{{.Source}}]"
+
+[config_line_proxy_mode]
+other = "प्रॉक्सी मोड   {{.Mode}}"
+
+[config_line_proxy_backend]
+other = "बॅकएंड प्रॉक्सी  {{.Proxy}}  [{{.Source}}]"
+
+[config_line_proxy_gateway]
+other = "गेटवे प्रॉक्सी   {{.Proxy}}  [{{.Source}}]"
+
+[unknown]
+other = "अज्ञात"
+
+[whoami_no_email]
+other = "(ईमेल नाही)"
+
+[whoami_line_account]
+other = "खाते  {{.Email}}"
+
+[whoami_line_team]
+other = "टीम  {{.TeamID}}"
+
+[whoami_line_expires]
+other = "मुदत  {{.Expires}}"
+
+[usage_create]
+other = "वापर: grokbot create <नाव> [वर्णन]"
+
+[cmd_create_done]
+other = "तयार केले {{.Name}}  {{.ID}}"
+
+[box_token_missing]
+other = "गहाळ"
+
+[box_token_ready]
+other = "उपलब्ध"
+
+[box_line_host]
+other = "होस्ट   {{.Host}}"
+
+[box_line_state]
+other = "स्थिती  {{.State}}"
+
+[box_line_cluster]
+other = "क्लस्टर  {{.Cluster}}"
+
+[box_line_token]
+other = "टोकन   {{.Token}}"
+
+[health_ok]
+other = "गेटवे सुस्थितीत आहे"
+
+[health_unhealthy]
+other = "गेटवे अस्वस्थ आहे"
+
+[err_agent_send_missing_from]
+other = "--from <प्रेषक-bot> ने प्रेषक bot निर्दिष्ट करणे आवश्यक आहे."
+
+[err_agent_send_missing_to]
+other = "--to किंवा --agent ने प्राप्तकर्ता bot निर्दिष्ट करणे आवश्यक आहे."
+
+[err_agent_send_no_attach]
+other = "bot-ते-bot संदेशांमध्ये अटॅचमेंट समर्थित नाहीत; --attach काढा."
+
+[err_agent_send_no_quote]
+other = "bot-ते-bot संदेशांमध्ये --quote समर्थित नाही."
+
+[err_missing_message_text]
+other = "कृपया पाठवण्यासाठी संदेश द्या."
+
+[err_agent_send_refused]
+other = "बॅकएंडने bot संदेश वितरण नाकारले: {{.Code}}"
+
+[cmd_agent_send_done]
+other = "{{.From}} कडून {{.To}} ला पाठवले ({{.Code}})"
+
+[err_delete_missing_target]
+other = "हटवण्यासाठी लक्ष्य आवश्यक आहे: grokbot delete --agent <नाव-किंवा-ID>"
+
+[cmd_delete_done]
+other = "हटवले {{.Name}}"
+
+[cmd_stop_done]
+other = "थांबवले {{.Name}}"
+
+[cmd_stop_not_running]
+other = "{{.Name}} सध्या सुरू नाही"
+
+[err_widget_invalid_option]
+other = "अवैध पर्याय; उपलब्ध मूल्ये: {{.Options}}"
+
+[usage_reply]
+other = "वापर: grokbot reply <पर्याय-किंवा-मजकूर>"
+
+[err_reply_submit_failed]
+other = "सबमिट अयशस्वी: {{.Reason}}"
+
+[err_reply_not_accepted]
+other = "सबमिट अयशस्वी: सर्व्हरने उत्तर स्वीकारले नाही."
+
+[cmd_reply_done]
+other = "उत्तर दिले: {{.Value}}"
+
+[err_card_desktop_only]
+other = "ही मंजुरी विनंती Grok Bot डेस्कटॉप ॲपमध्ये हाताळली जावी."
+
+[err_card_missing_request_id]
+other = "या विनंतीमध्ये requestId नाही आणि ती सबमिट करता येत नाही."
+
+[err_approval_refused]
+other = "सर्व्हरने मंजुरी विनंती नाकारली: {{.Reason}}"
+
+[err_approval_not_accepted]
+other = "सर्व्हरने मंजुरी विनंती स्वीकारली नाही."
+
+[cmd_allow_done]
+other = "परवानगी दिली {{.EntryID}} ({{.Resolution}})"
+
+[cmd_deny_done]
+other = "नाकारले {{.EntryID}} ({{.Resolution}})"
+
+[err_attach_empty_path]
+other = "कृपया --attach साठी वैध फाइल पथ निर्दिष्ट करा."
+
+[err_send_empty]
+other = "कृपया संदेश मजकूर द्या किंवा --attach ने अटॅचमेंट निर्दिष्ट करा."
+
+[err_quote_requires_reply_to]
+other = "--quote हे --reply-to सोबत वापरले जाणे आवश्यक आहे."
+
+[err_send_failed_reason]
+other = "संदेश पाठवण्यात अयशस्वी: {{.Reason}}"
+
+[err_send_failed]
+other = "संदेश पाठवण्यात अयशस्वी."
+
+[err_send_unknown_delivery]
+other = "बॅकएंडने अज्ञात वितरण स्थिती परत केली: {{.Delivery}}"
+
+[err_send_rejected_code]
+other = "सर्व्हरने संदेश नाकारला: {{.Code}}"
+
+[err_send_rejected]
+other = "सर्व्हरने संदेश नाकारला."
+
+[err_send_unconfirmed]
+other = "सर्व्हरने संदेश वितरणाची पुष्टी केली नाही."
+
+[cmd_send_done]
+other = "{{.Name}} ला पाठवले"
+
+[usage_call_backend]
+other = "वापर: grokbot call --backend <पद्धत> [--body <JSON>] [--unsafe]"
+
+[usage_call]
+other = "वापर: grokbot call [--backend] <कमांड> [--body <JSON>] [--unsafe]"
+
+[err_call_unsafe_backend]
+other = "बॅकएंड पद्धत {{.Name}} सर्व्हर स्थिती बदलते किंवा संवेदनशील क्रेडेंशियल्स वाचते; चालवण्यासाठी --unsafe पास करा."
+
+[err_call_unsafe_gateway]
+other = "कमांड {{.Name}} होस्ट स्थिती किंवा क्रेडेंशियल्स बदलते; चालवण्यासाठी --unsafe पास करा."
+
+[err_body_invalid_json]
+other = "--body वैध JSON नाही."
+
+[err_body_must_be_object]
+other = "--backend कॉलसाठी --body हा JSON ऑब्जेक्ट असणे आवश्यक आहे."
+
+[err_flag_empty]
+other = "{{.Flag}} रिकामे असू शकत नाही."
+
+[err_canceled]
+other = "क्रिया रद्द केली."
+
+[err_timeout_out_of_range]
+other = "--timeout मर्यादेबाहेर आहे."
+
+[err_unknown_command]
+other = "अज्ञात कमांड: {{.Command}}. वापरासाठी grokbot help चालवा."
+
+[err_flag_invalid_bool]
+other = "{{.Flag}} साठी अवैध मूल्य: {{.Value}} (अपेक्षित: true, false)."
+
+[err_flag_unknown]
+other = "अज्ञात फ्लॅग: {{.Flag}}."
+
+[err_flag_missing_value]
+other = "फ्लॅग {{.Flag}} साठी मूल्य आवश्यक आहे."
+
+[err_flag_positive_int]
+other = "--{{.Flag}} ही धन पूर्णांक संख्या असणे आवश्यक आहे."
+
+[err_flag_positive_float]
+other = "--{{.Flag}} ही धन संख्या असणे आवश्यक आहे."
+
+[err_home_dir_unknown]
+other = "वापरकर्त्याची होम डिरेक्टरी ठरवता आली नाही; कॉन्फिग फाइल पथ देण्यासाठी --config पास करा."
+
+[err_config_read]
+other = "कॉन्फिग फाइल {{.Path}} वाचता येत नाही: {{.Err}}"
+
+[err_config_parse]
+other = "कॉन्फिग फाइल {{.Path}} पार्स करण्यात अयशस्वी: {{.Err}}"
+
+[err_config_unknown_keys]
+other = "कॉन्फिग फाइल {{.Path}} मध्ये अज्ञात की आहेत: {{.Keys}}"
+
+[err_config_lang]
+other = "lang: {{.Err}}"
+
+[err_config_log_level]
+other = "log_level: {{.Err}}"
+
+[err_proxy_flag_invalid]
+other = "अवैध --proxy मूल्य: {{.Err}}"
+
+[err_proxy_mode_invalid]
+other = "अवैध proxy.mode: {{.Value}} (अपेक्षित: auto, fixed, system, env, direct)"
+
+[err_proxy_url_invalid]
+other = "अवैध proxy.url: {{.Err}}"
+
+[err_proxy_fixed_requires_url]
+other = "proxy.mode \"fixed\" साठी proxy.url (किंवा proxy.backend / proxy.gateway) आवश्यक आहे."
+
+[err_proxy_target_invalid]
+other = "अवैध {{.Field}}: {{.Err}}"
+
+[err_config_exists]
+other = "कॉन्फिग फाइल आधीच अस्तित्वात आहे: {{.Path}} (ओव्हरराइट करण्यासाठी --force पास करा)"
+
+[err_config_mkdir]
+other = "कॉन्फिग डिरेक्टरी तयार करण्यात अयशस्वी: {{.Err}}"
+
+[err_config_write]
+other = "कॉन्फिग फाइल लिहिण्यात अयशस्वी: {{.Err}}"
+
+[err_log_level_invalid]
+other = "अवैध लॉग स्तर {{.Value}} (अपेक्षित: silent, warn, debug)"
+
+[err_env_debug_invalid]
+other = "अवैध GROKBOT_DEBUG मूल्य: {{.Value}} (अपेक्षित: 0, 1, true, false, json)"
+
+[err_env_log_level]
+other = "अवैध GROKBOT_LOG_LEVEL: {{.Err}}"
+
+[err_flag_log_level]
+other = "अवैध --log-level: {{.Err}}"
+
+[err_env_log_format_invalid]
+other = "अवैध GROKBOT_LOG_FORMAT मूल्य: {{.Value}} (अपेक्षित: text, json)"
+
+[err_proxy_empty]
+other = "प्रॉक्सी URL रिकामे आहे"
+
+[err_proxy_invalid_format]
+other = "अवैध प्रॉक्सी URL फॉरमॅट"
+
+[err_proxy_unsupported_scheme]
+other = "असमर्थित प्रॉक्सी स्कीम {{.Scheme}} (समर्थित: http, https, socks5, socks5h)"
+
+[err_proxy_missing_host]
+other = "प्रॉक्सी URL मध्ये होस्टनाव गहाळ आहे"
+
+[err_proxy_env_invalid]
+other = "एन्व्हायर्नमेंट व्हेरिएबल {{.Var}} मध्ये अवैध प्रॉक्सी URL: {{.Err}}"
+
+[err_proxy_windows_invalid]
+other = "अवैध Windows सिस्टम प्रॉक्सी URL: {{.Err}}"
+
+[err_no_agents_available]
+other = "कोणतेही bot उपलब्ध नाहीत; grokbot create ने किंवा Grok Bot डेस्कटॉप ॲपमध्ये तयार करा."
+
+[err_multiple_agents_no_default]
+other = "अनेक bot उपलब्ध आहेत आणि डेस्कटॉप ॲपमध्ये कोणतेही निवडलेले नाही; --agent <नाव-किंवा-ID> ने एक निर्दिष्ट करा."
+
+[err_ambiguous_agent_id]
+other = "अनेक bot {{.Query}} शी जुळतात; लक्ष्य ID द्वारे निर्दिष्ट करा."
+
+[err_ambiguous_agent_exact_or_id]
+other = "अनेक bot {{.Query}} शी जुळतात; पूर्ण नाव किंवा ID निर्दिष्ट करा."
+
+[err_agent_not_found]
+other = "{{.Query}} शी जुळणारे कोणतेही bot सापडले नाही. उपलब्ध bot पाहण्यासाठी grokbot agents चालवा."
+
+[agent_state_running]
+other = "सुरू"
+
+[agent_state_pending]
+other = "प्रलंबित"
+
+[agent_state_idle]
+other = "निष्क्रिय"
+
+[agent_badge_group]
+other = "[गट] "
+
+[agents_empty]
+other = "कोणतेही सेशन उपलब्ध नाही."
+
+[agent_unnamed]
+other = "(निनावी)"
+
+[agent_list_row]
+other = "{{.Mark}} {{.Badge}}{{.Name}}\t{{.State}}\tन वाचलेले {{.Unread}}\t{{.ID}}"
+
+[card_title_widget]
+other = "पर्याय निवडा"
+
+[card_title_local_tool]
+other = "स्थानिक टूल परवानगी"
+
+[card_title_auto_review]
+other = "मंजुरी आवश्यक"
+
+[card_title_desktop]
+other = "डेस्कटॉप मंजुरी"
+
+[card_heading_with_author]
+other = "{{.Index}}. {{.Title}} ({{.Author}})  {{.EntryID}}"
+
+[cards_none]
+other = "कोणत्याही प्रलंबित विनंत्या नाहीत."
+
+[err_cards_none]
+other = "कोणत्याही प्रलंबित विनंत्या नाहीत."
+
+[err_card_not_found]
+other = "एंट्री {{.EntryID}} सापडली नाही."
+
+[err_cards_multiple]
+other = "अनेक प्रलंबित विनंत्या आहेत; त्या पाहण्यासाठी grokbot pending चालवा आणि --entry <ID> निर्दिष्ट करा."
+
+[speaker_bot_pair]
+other = "bot {{.From}} -> {{.To}}"
+
+[speaker_from_bot]
+other = "bot {{.From}} कडून"
+
+[speaker_to_bot]
+other = "bot {{.To}} कडे"
+
+[speaker_user]
+other = "वापरकर्ता"
+
+[attachment_unnamed_file]
+other = "निनावी फाइल"
+
+[attachment_line]
+other = "[अटॅचमेंट] {{.Name}}{{.Dim}}"
+
+[attachment_line_path]
+other = "[अटॅचमेंट] {{.Name}}{{.Dim}}  {{.Path}}"
+
+[attachment_alt_line]
+other = "तपशील: {{.Alt}}"
+
+[attachment_unnamed_user]
+other = "निनावी अटॅचमेंट"
+
+[speaker_notice]
+other = "सिस्टम सूचना"
+
+[visualization_title]
+other = "[चार्ट] {{.Title}}"
+
+[visualization_empty]
+other = "[चार्ट]"
+
+[widget_replied]
+other = "उत्तर दिले: {{.Answer}}"
+
+[tail_empty]
+other = "(दाखवण्यासाठी कोणतेही संदेश नाहीत)"
+
+[turn_no_new_text]
+other = "(या टर्नमध्ये कोणतेही नवीन मजकूर उत्तर नाही)"
+
+[err_use_box_too_many_uploads]
+other = "एकाच वेळी खूप जास्त अपलोड सुरू आहेत; नंतर पुन्हा प्रयत्न करा"
+
+[err_use_box_team_unavailable]
+other = "टीम एन्व्हायर्नमेंट उपलब्ध नाही"
+
+[err_use_box_computer_unreachable]
+other = "होस्टपर्यंत पोहोचता येत नाही"
+
+[err_use_box_server_write_failed]
+other = "सर्व्हर अटॅचमेंट लिहिण्यात अयशस्वी झाला"
+
+[err_attach_refusal_too_large]
+other = "फाइलचा आकार मर्यादेपेक्षा जास्त आहे"
+
+[err_attach_refusal_agent_full]
+other = "या सेशनसाठी अटॅचमेंट स्टोरेज भरले आहे"
+
+[err_attach_refusal_expired]
+other = "अपलोड सेशनची मुदत संपली आहे"
+
+[err_attach_refusal_incomplete]
+other = "अपलोडचे भाग अपूर्ण आहेत"
+
+[err_attach_refusal_size_mismatch]
+other = "अपलोड केलेला आकार घोषित आकाराशी जुळत नाही"
+
+[err_attach_refusal_not_an_image]
+other = "फाइल वैध प्रतिमा नाही"
+
+[err_attach_refusal_target_changed]
+other = "लक्ष्य सेशन बदलले आहे"
+
+[err_attach_refusal_unsupported_type]
+other = "असमर्थित फाइल प्रकार"
+
+[err_error_code]
+other = "त्रुटी कोड {{.Code}}"
+
+[err_attach_missing_put_url]
+other = "ऑब्जेक्ट स्टोरेज अपलोड URL गहाळ आहे."
+
+[err_attach_chunks_no_path]
+other = "बॅकएंड चंक अपलोडने अटॅचमेंट पथ परत केला नाही."
+
+[err_attach_presign_single]
+other = "अटॅचमेंट {{.File}} साठी अपलोड URL मिळवण्यात अयशस्वी: {{.Err}}"
+
+[err_attach_put_failed]
+other = "अटॅचमेंट {{.File}} ऑब्जेक्ट स्टोरेजवर अपलोड करण्यात अयशस्वी: {{.Err}}"
+
+[err_attach_presign_parts]
+other = "अटॅचमेंट {{.File}} साठी मल्टीपार्ट अपलोड URL मिळवण्यात अयशस्वी: {{.Err}}"
+
+[err_attach_refused]
+other = "बॅकएंडने अटॅचमेंट {{.File}} चा अपलोड नाकारला: {{.Reason}}"
+
+[err_attach_missing_part_url]
+other = "बॅकएंडने अटॅचमेंट {{.File}} च्या भाग {{.Part}} साठी अपलोड URL परत केले नाही."
+
+[err_attach_put_part_failed]
+other = "अटॅचमेंट {{.File}} चा भाग {{.Part}} ऑब्जेक्ट स्टोरेजवर अपलोड करण्यात अयशस्वी: {{.Err}}"
+
+[err_attach_stat]
+other = "अटॅचमेंट फाइल {{.Path}} तपासता आली नाही: {{.Err}}"
+
+[err_attach_is_dir]
+other = "अटॅचमेंट पथ डिरेक्टरी असू शकत नाही: {{.Path}}"
+
+[err_attach_too_large]
+other = "अटॅचमेंट फाइल {{.Path}} 256 MiB आकार मर्यादेपेक्षा मोठी आहे."
+
+[err_attach_invalid_name]
+other = "अवैध अटॅचमेंट फाइल नाव: {{.Path}}"
+
+[err_attach_read]
+other = "अटॅचमेंट फाइल {{.Path}} वाचण्यात अयशस्वी: {{.Err}}"
+
+[err_attach_begin]
+other = "अटॅचमेंट {{.File}} चा अपलोड सुरू करण्यात अयशस्वी: {{.Err}}"
+
+[err_request_refused]
+other = "विनंती नाकारली"
+
+[err_attach_chunk_failed]
+other = "अटॅचमेंट {{.File}} अपलोड करण्यात अयशस्वी: {{.Err}}"
+
+[err_attach_unsupported_mode]
+other = "बॅकएंडने असमर्थित अटॅचमेंट अपलोड मोड परत केला: {{.Mode}}"
+
+[err_attach_403_fallback]
+other = "अटॅचमेंट {{.File}} च्या ऑब्जेक्ट स्टोरेज अपलोडने HTTP 403 परत केले, आणि बॅकएंड चंक अपलोड फॉलबॅक अयशस्वी झाला: {{.Err}}"
+
+[err_attach_complete]
+other = "अटॅचमेंट {{.File}} चा अपलोड पूर्ण करण्यात अयशस्वी: {{.Err}}"
+
+[err_attach_save_refused]
+other = "बॅकएंडने अटॅचमेंट {{.File}} सेव्ह करण्यास नकार दिला: {{.Reason}}"
+
+[err_attach_missing_alias]
+other = "बॅकएंडने अटॅचमेंट {{.File}} साठी सेव्ह केलेला पथ परत केला नाही."
+
+[err_response_too_large]
+one = "प्रतिसाद बॉडी आकार मर्यादेपेक्षा जास्त आहे ({{.Limit}} बाइट)."
+other = "प्रतिसाद बॉडी आकार मर्यादेपेक्षा जास्त आहे ({{.Limit}} बाइट्स)."
+
+[err_server_refused]
+other = "सर्व्हरने विनंती नाकारली"
+
+[err_colon_prefix]
+other = "{{.Prefix}}: "
+
+[err_request_failed_prefix]
+other = "{{.Target}} विनंती अयशस्वी: "
+
+[err_prefix_read_response]
+other = "{{.Prefix}}: प्रतिसाद वाचण्यात अयशस्वी: "
+
+[err_read_response_prefix]
+other = "{{.Target}} प्रतिसाद वाचण्यात अयशस्वी: "
+
+[err_connect_host_prefix]
+other = "Grok Bot होस्टशी कनेक्ट करता येत नाही"
+
+[err_target_failed_detail]
+other = "{{.Target}} अयशस्वी: {{.Detail}}"
+
+[err_request_failed_simple]
+other = "{{.Target}} विनंती अयशस्वी"
+
+[err_host_connect_detail]
+other = "Grok Bot होस्टशी कनेक्ट करता येत नाही: {{.Detail}}"
+
+[err_missing_gateway_url]
+other = "बॅकएंडने Grok Bot गेटवे URL परत केले नाही."
+
+[box_invalid_host]
+other = "(अवैध होस्ट)"
+
+[err_stream_frame_too_large]
+other = "बॅकएंड स्ट्रीम फ्रेम आकार मर्यादेपेक्षा मोठी आहे."
+
+[err_stream_unsupported_flags]
+other = "बॅकएंड स्ट्रीममध्ये असमर्थित फ्रेम फ्लॅग आहेत: 0x{{.Flags}}"
+
+[err_stream_decompress]
+other = "बॅकएंड स्ट्रीम फ्रेम डीकॉम्प्रेस करण्यात अयशस्वी: {{.Err}}"
+
+[err_stream_decompress_read]
+other = "डीकॉम्प्रेस केलेली बॅकएंड स्ट्रीम फ्रेम वाचण्यात अयशस्वी: {{.Err}}"
+
+[err_stream_decompress_verify]
+other = "डीकॉम्प्रेस केलेली बॅकएंड स्ट्रीम फ्रेम पडताळण्यात अयशस्वी: {{.Err}}"
+
+[err_stream_json_parse]
+other = "बॅकएंड स्ट्रीम फ्रेममधील JSON पार्स करण्यात अयशस्वी: {{.Err}}"
+
+[err_missing_backend_params]
+other = "बॅकएंड कनेक्शन पॅरामीटर्स गहाळ आहेत."
+
+[err_missing_watch_agent_ids]
+other = "लक्ष ठेवण्यासाठी लक्ष्य सेशन ID गहाळ आहेत."
+
+[err_connect_prefix]
+other = "{{.Target}} कनेक्शन अयशस्वी: "
+
+[err_connect_detail]
+other = "{{.Target}} कनेक्शन अयशस्वी: {{.Detail}}"
+
+[err_stream_stalled]
+other = "बॅकएंड इव्हेंट स्ट्रीम थांबला; पुन्हा कनेक्ट होत आहे."
+
+[err_sse_connect_http]
+other = "/events कनेक्शन अयशस्वी (HTTP {{.Status}}): {{.Detail}}"
+
+[err_sse_event_too_large]
+one = "गेटवे SSE इव्हेंट आकार मर्यादेपेक्षा जास्त आहे ({{.Limit}} बाइट)."
+other = "गेटवे SSE इव्हेंट आकार मर्यादेपेक्षा जास्त आहे ({{.Limit}} बाइट्स)."
+
+[card_desktop_fallback_detail]
+other = "ही विनंती Grok Bot डेस्कटॉप ॲपमध्ये हाताळली जावी."
+
+[turn_failure_default]
+other = "टर्न अयशस्वी झाला."
+
+[err_base64_empty]
+other = "रिकामा मजकूर"
+
+[err_base64_decode]
+other = "Base64 डीकोड अयशस्वी"
+
+[err_no_gateway_or_backend]
+other = "कोणतेही उपलब्ध गेटवे किंवा बॅकएंड कनेक्शन नाही."
+
+[err_delete_no_gateway]
+other = "{{.Name}} हटवण्यात अयशस्वी: स्थानिक नोंद काढण्यासाठी सँडबॉक्स गेटवेपर्यंत पोहोचता आले नाही."
+
+[err_delete_gateway_refused]
+other = "{{.Name}} हटवण्यात अयशस्वी: गेटवेने हटवण्याची विनंती नाकारली."
+
+[err_delete_failed_err]
+other = "{{.Name}} हटवण्यात अयशस्वी: {{.Err}}"
+
+[err_delete_still_present]
+other = "{{.Name}} हटवण्यात अयशस्वी: bot अजूनही यादीत आहे."
+
+[err_secrets_plaintext]
+other = "एन्क्रिप्ट न केलेला क्रेडेंशियल फॉरमॅट वाचण्यास नकार दिला."
+
+[err_secrets_invalid_scope]
+other = "अवैध क्रेडेंशियल स्कोप फॉरमॅट."
+
+[err_secrets_missing_decryptor]
+other = "स्थानिक क्रेडेंशियल डिक्रिप्टर गहाळ आहे."
+
+[err_secrets_unsupported_file_key]
+other = "क्रेडेंशियल्स असमर्थित फाइल कीशी बांधलेले आहेत."
+
+[err_secrets_missing_encryptor]
+other = "स्थानिक क्रेडेंशियल एन्क्रिप्टर गहाळ आहे."
+
+[err_secrets_missing_field]
+other = "एन्क्रिप्ट केलेले क्रेडेंशियल फील्ड गहाळ आहे"
+
+[err_secrets_unsupported_version]
+other = "असमर्थित Grok Bot स्थानिक क्रेडेंशियल आवृत्ती."
+
+[err_secrets_parse_accounts]
+other = "Grok Bot खाते डेटा पार्स करता आला नाही; डेस्कटॉप ॲपमध्ये पुन्हा साइन इन करा."
+
+[err_secrets_not_found]
+other = "Grok Bot लॉगिन डेटा सापडला नाही; आधी डेस्कटॉप ॲपमध्ये साइन इन करा."
+
+[err_secrets_read]
+other = "Grok Bot लॉगिन डेटा वाचता आला नाही: {{.Err}}"
+
+[err_secrets_invalid_format]
+other = "अवैध Grok Bot लॉगिन डेटा फॉरमॅट."
+
+[err_secrets_no_active_account]
+other = "साइन-इन केलेले Grok Bot खाते नाही; आधी डेस्कटॉप ॲपमध्ये साइन इन करा."
+
+[err_secrets_writeback_missing]
+other = "स्थानिक क्रेडेंशियल फाइल आता अस्तित्वात नाही; रिफ्रेश केलेले टोकन राइटबॅक वगळत आहे."
+
+[err_secrets_writeback_read]
+other = "स्थानिक क्रेडेंशियल फाइल वाचता येत नाही; रिफ्रेश केलेले टोकन राइटबॅक वगळत आहे: {{.Err}}"
+
+[err_secrets_writeback_format]
+other = "अवैध स्थानिक क्रेडेंशियल फाइल फॉरमॅट; रिफ्रेश केलेले टोकन राइटबॅक वगळत आहे."
+
+[err_secrets_writeback_account_removed]
+other = "सध्याचे खाते स्थानिक क्रेडेंशियल्समधून काढले गेले आहे; रिफ्रेश केलेले टोकन राइटबॅक वगळत आहे."
+
+[err_secrets_writeback_multi_account]
+other = "स्थानिक क्रेडेंशियल्स मल्टी-अकाउंट फॉरमॅटमध्ये बदलले आहेत; रिफ्रेश केलेले टोकन राइटबॅक वगळत आहे."
+
+[err_secrets_missing_path]
+other = "स्थानिक क्रेडेंशियल फाइल पथ गहाळ आहे."
+
+[err_session_missing]
+other = "लॉगिन सेशन गहाळ आहे."
+
+[err_session_expired]
+other = "सेशनची मुदत संपली आहे; Grok Bot डेस्कटॉप ॲप उघडा आणि पुन्हा साइन इन करा."
+
+[err_session_dpop]
+other = "रिफ्रेश टोकन डेस्कटॉप DPoP ने संरक्षित आहे आणि त्याची मुदत संपली आहे; तुमचे सेशन रिफ्रेश करण्यासाठी Grok Bot डेस्कटॉप ॲप उघडा."
+
+[err_session_no_refresh_token]
+other = "सेशनमध्ये रिफ्रेश टोकन नाही; Grok Bot डेस्कटॉप ॲप उघडा आणि पुन्हा साइन इन करा."
+
+[err_refresh_request_prefix]
+other = "टोकन रिफ्रेश विनंती अयशस्वी: "
+
+[err_refresh_read_prefix]
+other = "टोकन रिफ्रेश प्रतिसाद वाचण्यात अयशस्वी: "
+
+[err_refresh_http_failed]
+other = "सेशनची मुदत संपली आणि टोकन रिफ्रेश अयशस्वी झाले (HTTP {{.Status}}); Grok Bot डेस्कटॉप ॲप उघडा आणि पुन्हा साइन इन करा."
+
+[err_refresh_invalid_response]
+other = "टोकन रिफ्रेशने पार्स न करता येणारा प्रतिसाद दिला; Grok Bot डेस्कटॉप ॲप उघडा आणि पुन्हा साइन इन करा."
+
+[err_refresh_revoked]
+other = "सर्व्हरने सेशन रद्द केले आहे; Grok Bot डेस्कटॉप ॲप उघडा आणि पुन्हा साइन इन करा."
+
+[err_refresh_missing_access]
+other = "टोकन रिफ्रेश प्रतिसादात नवीन ॲक्सेस टोकन नव्हते; Grok Bot डेस्कटॉप ॲप उघडा आणि पुन्हा साइन इन करा."
+
+[platform_macos_keychain]
+other = "macOS Keychain"
+
+[err_platform_unsupported_appdata]
+other = "या प्लॅटफॉर्मवर Grok Bot डेटा डिरेक्टरीचा स्वयंचलित शोध समर्थित नाही; कॉन्फिगमध्ये app_data_dir सेट करा."
+
+[err_platform_unsupported_secrets]
+other = "या प्लॅटफॉर्मवर एन्क्रिप्ट केलेली Grok Bot स्थानिक क्रेडेंशियल्स वाचणे समर्थित नाही."
+
+[err_platform_dpapi_empty_key]
+other = "Grok Bot स्थानिक एन्क्रिप्शन की रिकामी आहे."
+
+[err_platform_dpapi_unprotect]
+other = "सध्याचा Windows वापरकर्ता DPAPI द्वारे Grok Bot स्थानिक की डिक्रिप्ट करू शकत नाही; Grok Bot मध्ये साइन इन करण्यासाठी वापरलेल्या त्याच Windows खात्यावर चालवा."
+
+[err_platform_key_length]
+other = "अनपेक्षित Grok Bot स्थानिक की लांबी."
+
+[err_platform_windows_appdata]
+other = "Grok Bot डेटा डिरेक्टरी सापडली नाही: APPDATA किंवा वापरकर्ता होम डिरेक्टरीपैकी काहीही सेट नाही."
+
+[err_platform_darwin_appdata]
+other = "Grok Bot डेटा डिरेक्टरी सापडली नाही: वापरकर्त्याची होम डिरेक्टरी अज्ञात आहे."
+
+[err_platform_linux_appdata]
+other = "Grok Bot डेटा डिरेक्टरी सापडली नाही: XDG_CONFIG_HOME किंवा वापरकर्ता होम डिरेक्टरीपैकी काहीही सेट नाही."
+
+[err_platform_missing_dpapi]
+other = "Windows DPAPI अनप्रोटेक्ट फंक्शन गहाळ आहे."
+
+[err_platform_read_local_state]
+other = "Grok Bot Local State वाचता येत नाही: {{.Err}}"
+
+[err_platform_missing_encrypted_key]
+other = "Grok Bot Local State मध्ये एन्क्रिप्ट केलेली की गहाळ आहे."
+
+[err_platform_bad_key_base64]
+other = "Grok Bot एन्क्रिप्ट केलेल्या कीमध्ये अवैध Base64 फॉरमॅट."
+
+[err_platform_unsupported_key_format]
+other = "असमर्थित Grok Bot की एन्क्रिप्शन फॉरमॅट (DPAPI अपेक्षित)."
+
+[err_platform_cred_base64]
+other = "क्रेडेंशियल्स Base64 डीकोड करण्यात अयशस्वी."
+
+[err_platform_cred_v10]
+other = "क्रेडेंशियल्स अपेक्षित v10 एन्क्रिप्शन फॉरमॅटशी जुळत नाहीत."
+
+[err_platform_cred_gcm]
+other = "AES-256-GCM ने क्रेडेंशियल्स डिक्रिप्ट करण्यात अयशस्वी."
+
+[err_platform_missing_keyring_reader]
+other = "सिस्टम कीरिंग रीडर गहाळ आहे."
+
+[err_platform_keyring_empty]
+other = "सिस्टम कीरिंगने रिकामा पासवर्ड परत केला."
+
+[err_platform_cred_format]
+other = "क्रेडेंशियल्स अपेक्षित एन्क्रिप्शन फॉरमॅटशी जुळत नाहीत."
+
+[err_platform_cred_length]
+other = "अवैध क्रेडेंशियल सिफरटेक्स्ट लांबी."
+
+[err_platform_cred_cbc_utf8]
+other = "अवैध AES-128-CBC डिक्रिप्टेड क्रेडेंशियल आउटपुट."
+
+[err_platform_cred_cbc]
+other = "AES-128-CBC ने क्रेडेंशियल्स डिक्रिप्ट करण्यात अयशस्वी."
+
+[err_platform_keyring_timeout]
+other = "{{.Source}} मधून Grok Bot एन्क्रिप्शन पासवर्ड वाचताना टाइमआउट झाले."
+
+[err_platform_keyring_missing_tool]
+other = "{{.Tool}} सापडले नाही; {{.Source}} मधून Grok Bot एन्क्रिप्शन पासवर्ड वाचता येत नाही."
+
+[err_platform_keyring_read]
+other = "{{.Source}} मधून Grok Bot एन्क्रिप्शन पासवर्ड वाचण्यात अयशस्वी; तुम्ही Grok Bot मध्ये साइन इन आहात आणि कीरिंग अनलॉक आहे याची खात्री करा."
+
+[err_platform_keyring_not_found]
+other = "{{.Source}} मध्ये Grok Bot एन्क्रिप्शन पासवर्ड सापडला नाही."
+
+[asar_meeting_join_consent_notice]
+other = "Bot ला मीटिंगमध्ये जोडण्यापूर्वी नेहमी सहभागींशी बोलून घ्या. Bot ट्रान्सक्राइब करत आहे हे सहभागींना दिसू शकते."
+
+[asar_card_title_meeting]
+other = "आधी सहभागींशी बोलून घ्या"
+
+[asar_approval_sensitive_action]
+other = "संवेदनशील क्रिया"
+
+[asar_mcp_desc_with_server]
+other = "{{.ServerDisplayName}} सह {{.Description}}"
+
+[asar_mcp_server_tool_dest]
+other = "{{.DestinationHint}} साठी {{.ServerDisplayName}} चे टूल {{.ToolName}} वापरा"
+
+[asar_mcp_server_tool]
+other = "{{.ServerDisplayName}} चे टूल {{.ToolName}} वापरा"
+
+[asar_mcp_tool_dest]
+other = "{{.DestinationHint}} साठी कनेक्ट केलेल्या सेवेचे टूल {{.ToolName}} वापरा"
+
+[asar_mcp_tool]
+other = "कनेक्ट केलेल्या सेवेचे टूल {{.ToolName}} वापरा"
+
+[asar_mcp_server]
+other = "{{.ServerDisplayName}} वापरा"
+
+[asar_mcp_default]
+other = "कनेक्ट केलेली सेवा वापरा"
+
+[asar_shell_host_desc_wd]
+other = "तुमच्या स्थानिक संगणकावर {{.WorkingDirectory}} मधून {{.Description}}"
+
+[asar_shell_host_desc]
+other = "तुमच्या स्थानिक संगणकावर {{.Description}}"
+
+[asar_shell_host_wd]
+other = "{{.WorkingDirectory}} मधून तुमच्या स्थानिक संगणकावर कमांड चालवा"
+
+[asar_shell_host]
+other = "तुमच्या स्थानिक संगणकावर कमांड चालवा"
+
+[asar_shell_box_desc_wd]
+other = "Grok Bot च्या संगणकावर {{.WorkingDirectory}} मधून {{.Description}}"
+
+[asar_shell_box_desc]
+other = "Grok Bot च्या संगणकावर {{.Description}}"
+
+[asar_shell_box_wd]
+other = "{{.WorkingDirectory}} मधून Grok Bot च्या संगणकावर कमांड चालवा"
+
+[asar_shell_box]
+other = "Grok Bot च्या संगणकावर कमांड चालवा"
+
+[asar_phone_call]
+other = "{{.Destination}} ला फोन कॉल करा"
+
+[asar_phone_call_context]
+other = "तुमच्या कॉलसोबत संदर्भ शेअर करा"
+
+[asar_meeting_schedule]
+other = "{{.Meeting}} शेड्यूल करा"
+
+[asar_meeting_join]
+other = "{{.Meeting}} मध्ये सामील व्हा"
+
+[asar_meeting_instruction]
+other = "{{.Meeting}} मीटिंगसाठी निर्देश सेव्ह करा: \"{{.Instruction}}\""
+
+[asar_approval_needed]
+other = "मंजुरी आवश्यक: {{.Resolved}}"
+
+[asar_approval_claim_email]
+other = "{{.Address}} घेण्यासाठी मंजुरी आवश्यक"
+
+[asar_card_cookie_origin]
+other = "Bot ला तुमची सध्याची लॉगिन वापरायची आहेत"
+
+[asar_card_connector_grant]
+other = "या वेळेसाठी {{.Connector}} ला परवानगी द्या"
+
+[asar_card_virtual_card]
+other = "{{.MerchantName}} साठी कार्ड मंजूर करा"
+
+[asar_card_publish_proposal]
+other = "{{.Slug}} प्रकाशित करायचे?"
+
+[asar_card_x_money]
+other = "X ॲपमध्ये मंजुरी द्या"
+
+[asar_card_wallet_shop]
+other = "Shop मध्ये मंजुरी द्या"
+
+[asar_card_credential_request_default]
+other = "1Password ॲक्सेसची विनंती"

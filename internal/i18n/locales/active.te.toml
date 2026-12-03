@@ -1,0 +1,976 @@
+[list_separator]
+other = ", "
+
+[help_usage]
+other = '''grokbot — లోకల్ Grok Bot డెస్క్‌టాప్ సెషన్‌ను తిరిగి ఉపయోగించే CLI క్లయింట్
+
+వినియోగం
+  grokbot whoami
+  grokbot config [init [--force] | path]
+  grokbot box
+  grokbot agents
+  grokbot create <పేరు> [వివరణ]
+  grokbot delete --agent <పేరు-లేదా-ID>
+  grokbot send [--agent <పేరు-లేదా-ID>] [--from <పంపే-bot> [--to <స్వీకరించే-bot>]] [--attach <ఫైల్-పథం>]... [--reply-to <ఎంట్రీ-ID> [--quote <ఉల్లేఖన>]] [--wait] [--timeout <సెకన్లు>] [<సందేశం>]
+  grokbot agent-send --from <పంపే-bot> --to <స్వీకరించే-bot> [--reply-to <ఎంట్రీ-ID>] [--wait] [--timeout <సెకన్లు>] <సందేశం>
+  grokbot wait [--agent <పేరు-లేదా-ID>] [--nonce <nonce>] [--timeout <సెకన్లు>]
+  grokbot tail [--agent <పేరు-లేదా-ID>] [--limit <సంఖ్య>]
+  grokbot stop [--agent <పేరు-లేదా-ID>]
+  grokbot pending [--agent <పేరు-లేదా-ID>]
+  grokbot reply [--agent <పేరు-లేదా-ID>] [--entry <ఎంట్రీ-ID>] [--wait] [--timeout <సెకన్లు>] <ఎంపిక-లేదా-వచనం>
+  grokbot allow [--agent <పేరు-లేదా-ID>] [--entry <ఎంట్రీ-ID>] [--always] [--wait] [--timeout <సెకన్లు>]
+  grokbot deny [--agent <పేరు-లేదా-ID>] [--entry <ఎంట్రీ-ID>] [--wait] [--timeout <సెకన్లు>]
+  grokbot health
+  grokbot call [--backend] <కమాండ్> [--body <JSON>] [--unsafe]
+
+గ్లోబల్ ఎంపికలు
+  --config <పథం>     TOML కాన్ఫిగ్ ఫైల్ పథం (డిఫాల్ట్ ~/.grokbot/config.toml, లేదా GROKBOT_CONFIG)
+  --proxy <ప్రాక్సీ>     ఈ కమాండ్ కోసం ప్రాక్సీని ఓవర్‌రైడ్ చేయండి (http://127.0.0.1:10808, socks5://127.0.0.1:10808, direct, system, env, auto)
+  --lang <భాష>        ప్రదర్శన భాషను సెట్ చేయండి (ఉదా. en, zh-CN, ja, auto; GROKBOT_LANG లేదా config.toml కూడా వర్తిస్తాయి)
+  --debug            stderr-కి డీబగ్ లాగ్‌లను రాయండి (GROKBOT_DEBUG కూడా వర్తిస్తుంది; --json లేదా GROKBOT_LOG_FORMAT=json తో JSONL అవుట్‌పుట్)
+  --log-level <స్థాయి>  లాగ్ స్థాయిని సెట్ చేయండి (silent, warn, debug; GROKBOT_LOG_LEVEL లేదా config.toml కూడా వర్తిస్తాయి)
+  --json             JSON ఫార్మాట్‌లో అవుట్‌పుట్ ఇవ్వండి
+
+గమనికలు
+  సైన్-ఇన్ చేసిన లోకల్ Grok Bot యాప్ నుండి క్రెడెన్షియల్స్ చదవబడతాయి; యాక్సెస్ టోకెన్‌లు ఎప్పుడూ ప్రింట్ చేయబడవు.
+  agents మరియు create వరుసగా list మరియు new మారుపేర్లను అంగీకరిస్తాయి.
+  * గుర్తు ఉన్న సెషన్ డెస్క్‌టాప్ యాప్‌లో చివరిగా ఎంచుకున్న bot; --agent (లేదా -a) తో లక్ష్య bot-ని పేర్కొనండి.
+  --wait ప్రస్తుత టర్న్ పూర్తయ్యే వరకు వేచి ఉంటుంది (డిఫాల్ట్ --timeout 180s); పెండింగ్ ఎంపికలు లేదా ఆమోద కార్డులు వస్తే ముందుగానే తిరిగి వచ్చి వాటిని జాబితా చేస్తుంది.
+  allow డిఫాల్ట్‌గా ఈ చర్యను మాత్రమే అనుమతిస్తుంది; ఇలాంటి చర్యలను శాశ్వతంగా అనుమతించడానికి --always ఇవ్వండి; deny ఈ చర్యను తిరస్కరిస్తుంది.
+'''
+
+[template_config]
+other = '''# Grok Bot CLI కాన్ఫిగరేషన్ ఫైల్
+# డిఫాల్ట్ పథం: ~/.grokbot/config.toml
+# --config <పథం> లేదా GROKBOT_CONFIG ఎన్విరాన్‌మెంట్ వేరియబుల్ ద్వారా కూడా సెట్ చేయవచ్చు
+
+# Grok Bot డెస్క్‌టాప్ డేటా డైరెక్టరీ (OS డిఫాల్ట్ కోసం ఖాళీగా ఉంచండి: Windows %APPDATA%\Grok Bot, macOS ~/Library/Application Support/Grok Bot, Linux $XDG_CONFIG_HOME/Grok Bot లేదా ~/.config/Grok Bot)
+app_data_dir = ""
+
+# బ్యాకెండ్ Connect RPC ఎండ్‌పాయింట్ URL
+backend_url = "https://api2.cursor.sh"
+
+# ప్రదర్శన భాష: OS లోకేల్‌ను అనుసరించడానికి ఖాళీగా ఉంచండి లేదా "auto" సెట్ చేయండి (మద్దతు లేకుంటే "en" ఉపయోగించబడుతుంది)
+# --lang <భాష> లేదా GROKBOT_LANG ఎన్విరాన్‌మెంట్ వేరియబుల్ ద్వారా కూడా ఓవర్‌రైడ్ చేయవచ్చు
+lang = ""
+
+# లాగ్ స్థాయి: ఖాళీగా ఉంటే release బిల్డ్‌లో డిఫాల్ట్ "warn" మరియు debug బిల్డ్‌లో "debug" ఉంటుంది
+# విలువలు: "silent" (లాగ్‌లు లేవు), "warn" (ఫాల్‌బ్యాక్‌లు, లోపించిన కంటెంట్, రైట్‌బ్యాక్ వైఫల్యాలు మరియు వెయిట్ టైమ్‌అవుట్‌లు/లోపాలు), "debug" (అభ్యర్థన మరియు స్ట్రీమ్ వివరాలు)
+# --debug, --log-level <స్థాయి>, లేదా GROKBOT_DEBUG / GROKBOT_LOG_LEVEL ద్వారా కూడా ఓవర్‌రైడ్ చేయవచ్చు (GROKBOT_LOG_FORMAT=text|json తో ఫార్మాట్ సెట్ చేయండి)
+log_level = ""
+
+[proxy]
+# ప్రాక్సీ మోడ్:
+#   "auto"   - క్రింది url సెట్ చేసి ఉంటే దాన్ని ఉపయోగించండి; లేకపోతే HTTPS_PROXY / ALL_PROXY / HTTP_PROXY, Windows సిஸ்டమ్ ప్రాక్సీ మరియు సాధారణ లోకల్ ప్రాక్సీ పోర్ట్‌లను తనిఖీ చేయండి (డిఫాల్ట్)
+#   "fixed"  - ఎల్లప్పుడూ క్రింది url (లేదా ప్రత్యేక backend / gateway ఓవర్‌రైడ్‌లు) ఉపయోగించండి
+#   "system" - Windows సిస్టమ్ ప్రాక్సీని మాత్రమే చదవండి (HKCU Internet Settings)
+#   "env"    - HTTPS_PROXY / ALL_PROXY / HTTP_PROXY / NO_PROXY ఎన్విరాన్‌మెంట్ వేరియబుల్స్ మాత్రమే ఉపయోగించండి
+#   "direct" - ఏ ప్రాక్సీ లేకుండా నేరుగా కనెక్ట్ చేయండి
+mode = "auto"
+
+# సాధారణ ప్రాక్సీ URL; http://, https://, socks5://, socks5h:// మద్దతు ఉంది
+# ఉదాహరణ: "http://127.0.0.1:10808" లేదా "socks5://127.0.0.1:10808"
+url = ""
+
+# ఐచ్ఛికం: బ్యాకెండ్ మరియు గేట్‌వే కోసం వేర్వేరు ప్రాక్సీలను పేర్కొనండి (mode మరియు url కంటే ఎక్కువ ప్రాధాన్యత)
+# ప్రాక్సీ URL, లేదా "direct" / "system" / "env" అంగీకరిస్తుంది; పై సాధారణ సెట్టింగ్‌లను ఉపయోగించడానికి ఖాళీగా ఉంచండి
+# backend api2.cursor.sh కోసం; gateway EnsureSandBox తిరిగి ఇచ్చే శాండ్‌బాక్స్ గేట్‌వే కోసం
+backend = ""
+gateway = ""
+
+# కామా లేదా సెమీకోలన్‌తో వేరు చేసిన బైపాస్ జాబితా (డొమైన్లు, .suffix, IP, CIDR, 127.*, <local>)
+no_proxy = "localhost,127.0.0.1,::1"
+'''
+
+[err_invalid_locale]
+other = "మద్దతు లేని భాష {{.Value}} (\"auto\" లేదా వీటిలో ఒకటి ఉండాలి: {{.Supported}})"
+
+[err_invalid_locale_source]
+other = "చెల్లని {{.Target}} భాష {{.Value}} (\"auto\" లేదా వీటిలో ఒకటి ఉండాలి: {{.Supported}})"
+
+[err_wait_session_uninitialized]
+other = "వెయిట్ సెషన్ ప్రారంభించబడలేదు."
+
+[turn_timeout_notice]
+other = "వేచి ఉండే సమయం ముగిసింది (రిమోట్ పని ఇంకా కొనసాగుతోంది మరియు అంతరాయం కలగలేదు); ఇప్పటివరకు వచ్చిన అవుట్‌పుట్:"
+
+[turn_timeout_hint_nonce]
+other = "ఫలితాలు పొందడం కొనసాగించడానికి తర్వాత grokbot wait --nonce {{.Nonce}} రన్ చేయండి."
+
+[turn_timeout_hint_no_nonce]
+other = "తాజా స్థితి మరియు ఫలితాలను చూడటానికి తర్వాత grokbot wait, grokbot pending, లేదా grokbot tail రన్ చేయండి."
+
+[turn_needs_you_notice]
+other = "పెండింగ్‌లో ఉన్న వినియోగదారు అభ్యర్థనల కారణంగా ప్రస్తుత టర్న్ ఆగింది:"
+
+[turn_failure_notice]
+other = "ప్రస్తుత టర్న్ విఫలమైంది: {{.Summary}}"
+
+[cmd_config_init_done]
+other = "డిఫాల్ట్ కాన్ఫిగ్ ఫైల్ రాయబడింది: {{.Path}}"
+
+[config_state_uncreated]
+other = "సృష్టించబడలేదు (డిఫాల్ట్‌లు ఉపయోగించబడుతున్నాయి; రూపొందించడానికి grokbot config init రన్ చేయండి)"
+
+[config_state_loaded]
+other = "లోడ్ చేయబడింది"
+
+[config_line_config]
+other = "కాన్ఫిగ్        {{.Path}} ({{.State}})"
+
+[config_line_data]
+other = "డేటా          {{.AppDataDir}}"
+
+[config_line_backend]
+other = "బ్యాకెండ్       {{.BackendURL}}"
+
+[config_line_language]
+other = "భాష          {{.Locale}}  [{{.Source}}]"
+
+[config_line_log]
+other = "లాగ్          {{.Level}}  [{{.Source}}]"
+
+[config_line_proxy_mode]
+other = "ప్రాక్సీ మోడ్     {{.Mode}}"
+
+[config_line_proxy_backend]
+other = "బ్యాకెండ్ ప్రాక్సీ  {{.Proxy}}  [{{.Source}}]"
+
+[config_line_proxy_gateway]
+other = "గేట్‌వే ప్రాక్సీ    {{.Proxy}}  [{{.Source}}]"
+
+[unknown]
+other = "తెలియనిది"
+
+[whoami_no_email]
+other = "(ఇమెయిల్ లేదు)"
+
+[whoami_line_account]
+other = "ఖాతా     {{.Email}}"
+
+[whoami_line_team]
+other = "బృందం  {{.TeamID}}"
+
+[whoami_line_expires]
+other = "గడువు  {{.Expires}}"
+
+[usage_create]
+other = "వినియోగం: grokbot create <పేరు> [వివరణ]"
+
+[cmd_create_done]
+other = "సృష్టించబడింది {{.Name}}  {{.ID}}"
+
+[box_token_missing]
+other = "లోపించింది"
+
+[box_token_ready]
+other = "ఉంది"
+
+[box_line_host]
+other = "హోస్ట్    {{.Host}}"
+
+[box_line_state]
+other = "స్థితి    {{.State}}"
+
+[box_line_cluster]
+other = "క్లస్టర్  {{.Cluster}}"
+
+[box_line_token]
+other = "టోకెన్    {{.Token}}"
+
+[health_ok]
+other = "గేట్‌వే ఆరోగ్యంగా ఉంది"
+
+[health_unhealthy]
+other = "గేట్‌వే అస్వస్థంగా ఉంది"
+
+[err_agent_send_missing_from]
+other = "--from <పంపే-bot> తో పంపే bot-ని తప్పనిసరిగా పేర్కొనాలి."
+
+[err_agent_send_missing_to]
+other = "--to లేదా --agent తో స్వీకరించే bot-ని తప్పనిసరిగా పేర్కొనాలి."
+
+[err_agent_send_no_attach]
+other = "bot-నుండి-bot సందేశాలకు అటాచ్‌మెంట్‌లకు మద్దతు లేదు; --attach తొలగించండి."
+
+[err_agent_send_no_quote]
+other = "bot-నుండి-bot సందేశాలకు --quote మద్దతు లేదు."
+
+[err_missing_message_text]
+other = "దయచేసి పంపడానికి సందేశాన్ని ఇవ్వండి."
+
+[err_agent_send_refused]
+other = "బ్యాకెండ్ bot సందేశ పంపిణీని తిరస్కరించింది: {{.Code}}"
+
+[cmd_agent_send_done]
+other = "{{.From}} నుండి {{.To}}-కి పంపబడింది ({{.Code}})"
+
+[err_delete_missing_target]
+other = "తొలగించడానికి లక్ష్యం అవసరం: grokbot delete --agent <పేరు-లేదా-ID>"
+
+[cmd_delete_done]
+other = "తొలగించబడింది {{.Name}}"
+
+[cmd_stop_done]
+other = "ఆపివేయబడింది {{.Name}}"
+
+[cmd_stop_not_running]
+other = "{{.Name}} ప్రస్తుతం నడవడం లేదు"
+
+[err_widget_invalid_option]
+other = "చెల్లని ఎంపిక; అందుబాటులో ఉన్న విలువలు: {{.Options}}"
+
+[usage_reply]
+other = "వినియోగం: grokbot reply <ఎంపిక-లేదా-వచనం>"
+
+[err_reply_submit_failed]
+other = "సమర్పణ విఫలమైంది: {{.Reason}}"
+
+[err_reply_not_accepted]
+other = "సమర్పణ విఫలమైంది: సర్వర్ ప్రత్యుత్తరాన్ని అంగీకరించలేదు."
+
+[cmd_reply_done]
+other = "ప్రత్యుత్తరం ఇవ్వబడింది: {{.Value}}"
+
+[err_card_desktop_only]
+other = "ఈ ఆమోద అభ్యర్థనను Grok Bot డెస్క్‌టాప్ యాప్‌లో నిర్వహించాలి."
+
+[err_card_missing_request_id]
+other = "ఈ అభ్యర్థనలో requestId లేదు మరియు దీన్ని సమర్పించలేము."
+
+[err_approval_refused]
+other = "సర్వర్ ఆమోద అభ్యర్థనను తిరస్కరించింది: {{.Reason}}"
+
+[err_approval_not_accepted]
+other = "సర్వర్ ఆమోద అభ్యర్థనను అంగీకరించలేదు."
+
+[cmd_allow_done]
+other = "అనుమతించబడింది {{.EntryID}} ({{.Resolution}})"
+
+[cmd_deny_done]
+other = "తిరస్కరించబడింది {{.EntryID}} ({{.Resolution}})"
+
+[err_attach_empty_path]
+other = "దయచేసి --attach కోసం చెల్లుబాటు అయ్యే ఫైల్ పథాన్ని పేర్కొనండి."
+
+[err_send_empty]
+other = "దయచేసి సందేశ వచనాన్ని ఇవ్వండి లేదా --attach తో అటాచ్‌మెంట్‌ను పేర్కొనండి."
+
+[err_quote_requires_reply_to]
+other = "--quote తప్పనిసరిగా --reply-to తో ఉపయోగించాలి."
+
+[err_send_failed_reason]
+other = "సందేశం పంపడం విఫలమైంది: {{.Reason}}"
+
+[err_send_failed]
+other = "సందేశం పంపడం విఫలమైంది."
+
+[err_send_unknown_delivery]
+other = "బ్యాకెండ్ తెలియని డెలివరీ స్థితిని తిరిగి ఇచ్చింది: {{.Delivery}}"
+
+[err_send_rejected_code]
+other = "సర్వర్ సందేశాన్ని తిరస్కరించింది: {{.Code}}"
+
+[err_send_rejected]
+other = "సర్వర్ సందేశాన్ని తిరస్కరించింది."
+
+[err_send_unconfirmed]
+other = "సర్వర్ సందేశ పంపిణీని నిర్ధారించలేదు."
+
+[cmd_send_done]
+other = "{{.Name}}-కి పంపబడింది"
+
+[usage_call_backend]
+other = "వినియోగం: grokbot call --backend <పద్ధతి> [--body <JSON>] [--unsafe]"
+
+[usage_call]
+other = "వినియోగం: grokbot call [--backend] <కమాండ్> [--body <JSON>] [--unsafe]"
+
+[err_call_unsafe_backend]
+other = "బ్యాకెండ్ పద్ధతి {{.Name}} సర్వర్ స్థితిని మారుస్తుంది లేదా సున్నితమైన క్రెడెన్షియల్స్‌ను చదువుతుంది; అమలు చేయడానికి --unsafe ఇవ్వండి."
+
+[err_call_unsafe_gateway]
+other = "కమాండ్ {{.Name}} హోస్ట్ స్థితి లేదా క్రెడెన్షియల్స్‌ను మారుస్తుంది; అమలు చేయడానికి --unsafe ఇవ్వండి."
+
+[err_body_invalid_json]
+other = "--body చెల్లుబాటు అయ్యే JSON కాదు."
+
+[err_body_must_be_object]
+other = "--backend కాల్స్ కోసం --body తప్పనిసరిగా JSON ఆబ్జెక్ట్ అయి ఉండాలి."
+
+[err_flag_empty]
+other = "{{.Flag}} ఖాళీగా ఉండకూడదు."
+
+[err_canceled]
+other = "చర్య రద్దు చేయబడింది."
+
+[err_timeout_out_of_range]
+other = "--timeout పరిధికి మించి ఉంది."
+
+[err_unknown_command]
+other = "తెలియని కమాండ్: {{.Command}}. వినియోగం కోసం grokbot help రన్ చేయండి."
+
+[err_flag_invalid_bool]
+other = "{{.Flag}} కోసం చెల్లని విలువ: {{.Value}} (ఆశించినవి: true, false)."
+
+[err_flag_unknown]
+other = "తెలియని ఫ్లాగ్: {{.Flag}}."
+
+[err_flag_missing_value]
+other = "ఫ్లాగ్ {{.Flag}} కోసం విలువ అవసరం."
+
+[err_flag_positive_int]
+other = "--{{.Flag}} ధన పూర్ణాంకం అయి ఉండాలి."
+
+[err_flag_positive_float]
+other = "--{{.Flag}} ధన సంఖ్య అయి ఉండాలి."
+
+[err_home_dir_unknown]
+other = "వినియోగదారు హోమ్ డైరెక్టరీని గుర్తించలేకపోయాము; కాన్ఫిగ్ ఫైల్ పథాన్ని పేర్కొనడానికి --config ఇవ్వండి."
+
+[err_config_read]
+other = "కాన్ఫిగ్ ఫైల్ {{.Path}}-ని చదవలేకపోయాము: {{.Err}}"
+
+[err_config_parse]
+other = "కాన్ఫిగ్ ఫైల్ {{.Path}}-ని పార్స్ చేయడం విఫలమైంది: {{.Err}}"
+
+[err_config_unknown_keys]
+other = "కాన్ఫిగ్ ఫైల్ {{.Path}} లో తెలియని కీలు ఉన్నాయి: {{.Keys}}"
+
+[err_config_lang]
+other = "lang: {{.Err}}"
+
+[err_config_log_level]
+other = "log_level: {{.Err}}"
+
+[err_proxy_flag_invalid]
+other = "చెల్లని --proxy విలువ: {{.Err}}"
+
+[err_proxy_mode_invalid]
+other = "చెల్లని proxy.mode: {{.Value}} (ఆశించినవి: auto, fixed, system, env, direct)"
+
+[err_proxy_url_invalid]
+other = "చెల్లని proxy.url: {{.Err}}"
+
+[err_proxy_fixed_requires_url]
+other = "proxy.mode \"fixed\" కోసం proxy.url (లేదా proxy.backend / proxy.gateway) అవసరం."
+
+[err_proxy_target_invalid]
+other = "చెల్లని {{.Field}}: {{.Err}}"
+
+[err_config_exists]
+other = "కాన్ఫిగ్ ఫైల్ ఇప్పటికే ఉంది: {{.Path}} (ఓవర్‌రైట్ చేయడానికి --force ఇవ్వండి)"
+
+[err_config_mkdir]
+other = "కాన్ఫిగ్ డైరెక్టరీని సృష్టించడం విఫలమైంది: {{.Err}}"
+
+[err_config_write]
+other = "కాన్ఫిగ్ ఫైల్ రాయడం విఫలమైంది: {{.Err}}"
+
+[err_log_level_invalid]
+other = "చెల్లని లాగ్ స్థాయి {{.Value}} (ఆశించినవి: silent, warn, debug)"
+
+[err_env_debug_invalid]
+other = "చెల్లని GROKBOT_DEBUG విలువ: {{.Value}} (ఆశించినవి: 0, 1, true, false, json)"
+
+[err_env_log_level]
+other = "చెల్లని GROKBOT_LOG_LEVEL: {{.Err}}"
+
+[err_flag_log_level]
+other = "చెల్లని --log-level: {{.Err}}"
+
+[err_env_log_format_invalid]
+other = "చెల్లని GROKBOT_LOG_FORMAT విలువ: {{.Value}} (ఆశించినవి: text, json)"
+
+[err_proxy_empty]
+other = "ప్రాక్సీ URL ఖాళీగా ఉంది"
+
+[err_proxy_invalid_format]
+other = "చెల్లని ప్రాక్సీ URL ఫార్మాట్"
+
+[err_proxy_unsupported_scheme]
+other = "మద్దతు లేని ప్రాక్సీ స్కీమ్ {{.Scheme}} (మద్దతు ఉన్నవి: http, https, socks5, socks5h)"
+
+[err_proxy_missing_host]
+other = "ప్రాక్సీ URL లో హోస్ట్‌నేమ్ లోపించింది"
+
+[err_proxy_env_invalid]
+other = "ఎన్విరాన్‌మెంట్ వేరియబుల్ {{.Var}} లో చెల్లని ప్రాక్సీ URL: {{.Err}}"
+
+[err_proxy_windows_invalid]
+other = "చెల్లని Windows సిస్టమ్ ప్రాక్సీ URL: {{.Err}}"
+
+[err_no_agents_available]
+other = "ఏ bot అందుబాటులో లేదు; grokbot create తో లేదా Grok Bot డెస్క్‌టాప్ యాప్‌లో సృష్టించండి."
+
+[err_multiple_agents_no_default]
+other = "అనేక bot-లు అందుబాటులో ఉన్నాయి మరియు డెస్క్‌టాప్ యాప్‌లో ఏదీ ఎంచుకోబడలేదు; --agent <పేరు-లేదా-ID> తో ఒకదాన్ని పేర్కొనండి."
+
+[err_ambiguous_agent_id]
+other = "అనేక bot-లు {{.Query}} తో సరిపోలుతున్నాయి; ID ద్వారా లక్ష్యాన్ని పేర్కొనండి."
+
+[err_ambiguous_agent_exact_or_id]
+other = "అనేక bot-లు {{.Query}} తో సరిపోలుతున్నాయి; పూర్తి పేరు లేదా ID-ని పేర్కొనండి."
+
+[err_agent_not_found]
+other = "{{.Query}} తో సరిపోలే bot కనుగొనబడలేదు. అందుబాటులో ఉన్న bot-లను చూడటానికి grokbot agents రన్ చేయండి."
+
+[agent_state_running]
+other = "నడుస్తోంది"
+
+[agent_state_pending]
+other = "పెండింగ్"
+
+[agent_state_idle]
+other = "ఖాళీగా ఉంది"
+
+[agent_badge_group]
+other = "[గ్రూప్] "
+
+[agents_empty]
+other = "సెషన్‌లు ఏవీ అందుబాటులో లేవు."
+
+[agent_unnamed]
+other = "(పేరులేనిది)"
+
+[agent_list_row]
+other = "{{.Mark}} {{.Badge}}{{.Name}}\t{{.State}}\tచదవనివి {{.Unread}}\t{{.ID}}"
+
+[card_title_widget]
+other = "ఎంపికను ఎంచుకోండి"
+
+[card_title_local_tool]
+other = "లోకల్ టూల్ అనుమతి"
+
+[card_title_auto_review]
+other = "ఆమోదం అవసరం"
+
+[card_title_desktop]
+other = "డెస్క్‌టాప్ ఆమోదం"
+
+[card_heading_with_author]
+other = "{{.Index}}. {{.Title}} ({{.Author}})  {{.EntryID}}"
+
+[cards_none]
+other = "పెండింగ్ అభ్యర్థనలు ఏవీ లేవు."
+
+[err_cards_none]
+other = "పెండింగ్ అభ్యర్థనలు ఏవీ లేవు."
+
+[err_card_not_found]
+other = "ఎంట్రీ {{.EntryID}} కనుగొనబడలేదు."
+
+[err_cards_multiple]
+other = "అనేక పెండింగ్ అభ్యర్థనలు ఉన్నాయి; వాటిని జాబితా చేయడానికి grokbot pending రన్ చేసి --entry <ID> పేర్కొనండి."
+
+[speaker_bot_pair]
+other = "bot {{.From}} -> {{.To}}"
+
+[speaker_from_bot]
+other = "bot {{.From}} నుండి"
+
+[speaker_to_bot]
+other = "bot {{.To}}-కి"
+
+[speaker_user]
+other = "వినియోగదారు"
+
+[attachment_unnamed_file]
+other = "పేరులేని ఫైల్"
+
+[attachment_line]
+other = "[అటాచ్‌మెంట్] {{.Name}}{{.Dim}}"
+
+[attachment_line_path]
+other = "[అటాచ్‌మెంట్] {{.Name}}{{.Dim}}  {{.Path}}"
+
+[attachment_alt_line]
+other = "వివరణ: {{.Alt}}"
+
+[attachment_unnamed_user]
+other = "పేరులేని అటాచ్‌మెంట్"
+
+[speaker_notice]
+other = "సిస్టమ్ గమనిక"
+
+[visualization_title]
+other = "[చార్ట్] {{.Title}}"
+
+[visualization_empty]
+other = "[చార్ట్]"
+
+[widget_replied]
+other = "ప్రత్యుత్తరం ఇవ్వబడింది: {{.Answer}}"
+
+[tail_empty]
+other = "(చూపించడానికి సందేశాలు లేవు)"
+
+[turn_no_new_text]
+other = "(ఈ టర్న్‌లో కొత్త వచన ప్రత్యుత్తరాలు లేవు)"
+
+[err_use_box_too_many_uploads]
+other = "ఒకేసారి చాలా అప్‌లోడ్‌లు జరుగుతున్నాయి; తర్వాత మళ్ళీ ప్రయత్నించండి"
+
+[err_use_box_team_unavailable]
+other = "టీమ్ ఎన్విరాన్‌మెంట్ అందుబాటులో లేదు"
+
+[err_use_box_computer_unreachable]
+other = "హోస్ట్ అందుబాటులో లేదు"
+
+[err_use_box_server_write_failed]
+other = "సర్వర్ అటాచ్‌మెంట్‌ను రాయడంలో విఫలమైంది"
+
+[err_attach_refusal_too_large]
+other = "ఫైల్ పరిమాణం పరిమితిని మించింది"
+
+[err_attach_refusal_agent_full]
+other = "ఈ సెషన్ కోసం అటాచ్‌మెంట్ నిల్వ నిండిపోయింది"
+
+[err_attach_refusal_expired]
+other = "అప్‌లోడ్ సెషన్ గడువు ముగిసింది"
+
+[err_attach_refusal_incomplete]
+other = "అప్‌లోడ్ భాగాలు అసంపూర్ణంగా ఉన్నాయి"
+
+[err_attach_refusal_size_mismatch]
+other = "అప్‌లోడ్ చేసిన పరిమాణం ప్రకటించిన పరిమాణంతో సరిపోలడం లేదు"
+
+[err_attach_refusal_not_an_image]
+other = "ఫైల్ చెల్లుబాటు అయ్యే చిత్రం కాదు"
+
+[err_attach_refusal_target_changed]
+other = "లక్ష్య సెషన్ మారింది"
+
+[err_attach_refusal_unsupported_type]
+other = "మద్దతు లేని ఫైల్ రకం"
+
+[err_error_code]
+other = "లోపం కోడ్ {{.Code}}"
+
+[err_attach_missing_put_url]
+other = "ఆబ్జెక్ట్ స్టోరేజ్ అప్‌లోడ్ URL లోపించింది."
+
+[err_attach_chunks_no_path]
+other = "బ్యాకెండ్ చంక్ అప్‌లోడ్ అటాచ్‌మెంట్ పథాన్ని తిరిగి ఇవ్వలేదు."
+
+[err_attach_presign_single]
+other = "అటాచ్‌మెంట్ {{.File}} కోసం అప్‌లోడ్ URL పొందడం విఫలమైంది: {{.Err}}"
+
+[err_attach_put_failed]
+other = "అటాచ్‌మెంట్ {{.File}}-ని ఆబ్జెక్ట్ స్టోరేజ్‌కు అప్‌లోడ్ చేయడం విఫలమైంది: {{.Err}}"
+
+[err_attach_presign_parts]
+other = "అటాచ్‌మెంట్ {{.File}} కోసం మల్టీపార్ట్ అప్‌లోడ్ URL-లను పొందడం విఫలమైంది: {{.Err}}"
+
+[err_attach_refused]
+other = "బ్యాకెండ్ అటాచ్‌మెంట్ {{.File}} అప్‌లోడ్‌ను తిరస్కరించింది: {{.Reason}}"
+
+[err_attach_missing_part_url]
+other = "బ్యాకెండ్ అటాచ్‌మెంట్ {{.File}} భాగం {{.Part}} కోసం అప్‌లోడ్ URL తిరిగి ఇవ్వలేదు."
+
+[err_attach_put_part_failed]
+other = "అటాచ్‌మెంట్ {{.File}} భాగం {{.Part}}-ని ఆబ్జెక్ట్ స్టోరేజ్‌కు అప్‌లోడ్ చేయడం విఫలమైంది: {{.Err}}"
+
+[err_attach_stat]
+other = "అటాచ్‌మెంట్ ఫైల్ {{.Path}} స్థితిని తనిఖీ చేయలేకపోయాము: {{.Err}}"
+
+[err_attach_is_dir]
+other = "అటాచ్‌మెంట్ పథం డైరెక్టరీ కాకూడదు: {{.Path}}"
+
+[err_attach_too_large]
+other = "అటాచ్‌మెంట్ ఫైల్ {{.Path}} 256 MiB పరిమాణ పరిమితిని మించింది."
+
+[err_attach_invalid_name]
+other = "చెల్లని అటాచ్‌మెంట్ ఫైల్ పేరు: {{.Path}}"
+
+[err_attach_read]
+other = "అటాచ్‌మెంట్ ఫైల్ {{.Path}}-ని చదవడం విఫలమైంది: {{.Err}}"
+
+[err_attach_begin]
+other = "అటాచ్‌మెంట్ {{.File}} అప్‌లోడ్ ప్రారంభించడం విఫలమైంది: {{.Err}}"
+
+[err_request_refused]
+other = "అభ్యర్థన తిరస్కరించబడింది"
+
+[err_attach_chunk_failed]
+other = "అటాచ్‌మెంట్ {{.File}} అప్‌లోడ్ చేయడం విఫలమైంది: {{.Err}}"
+
+[err_attach_unsupported_mode]
+other = "బ్యాకెండ్ మద్దతు లేని అటాచ్‌మెంట్ అప్‌లోడ్ మోడ్‌ను తిరిగి ఇచ్చింది: {{.Mode}}"
+
+[err_attach_403_fallback]
+other = "అటాచ్‌మెంట్ {{.File}} ఆబ్జెక్ట్ స్టోరేజ్ అప్‌లోడ్ HTTP 403 తిరిగి ఇచ్చింది, మరియు బ్యాకెండ్ చంక్ అప్‌లోడ్ ఫాల్‌బ్యాక్ విఫలమైంది: {{.Err}}"
+
+[err_attach_complete]
+other = "అటాచ్‌మెంట్ {{.File}} అప్‌లోడ్ పూర్తి చేయడం విఫలమైంది: {{.Err}}"
+
+[err_attach_save_refused]
+other = "బ్యాకెండ్ అటాచ్‌మెంట్ {{.File}}-ని సేవ్ చేయడానికి నిరాకరించింది: {{.Reason}}"
+
+[err_attach_missing_alias]
+other = "బ్యాకెండ్ అటాచ్‌మెంట్ {{.File}} కోసం సేవ్ చేసిన పథాన్ని తిరిగి ఇవ్వలేదు."
+
+[err_response_too_large]
+one = "ప్రతిస్పందన బాడీ పరిమాణ పరిమితిని మించింది ({{.Limit}} బైట్)."
+other = "ప్రతిస్పందన బాడీ పరిమాణ పరిమితిని మించింది ({{.Limit}} బైట్లు)."
+
+[err_server_refused]
+other = "సర్వర్ అభ్యర్థనను తిరస్కరించింది"
+
+[err_colon_prefix]
+other = "{{.Prefix}}: "
+
+[err_request_failed_prefix]
+other = "{{.Target}} అభ్యర్థన విఫలమైంది: "
+
+[err_prefix_read_response]
+other = "{{.Prefix}}: ప్రతిస్పందన చదవడం విఫలమైంది: "
+
+[err_read_response_prefix]
+other = "{{.Target}} ప్రతిస్పందన చదవడం విఫలమైంది: "
+
+[err_connect_host_prefix]
+other = "Grok Bot హోస్ట్‌కు కనెక్ట్ కాలేదు"
+
+[err_target_failed_detail]
+other = "{{.Target}} విఫలమైంది: {{.Detail}}"
+
+[err_request_failed_simple]
+other = "{{.Target}} అభ్యర్థన విఫలమైంది"
+
+[err_host_connect_detail]
+other = "Grok Bot హోస్ట్‌కు కనెక్ట్ కాలేదు: {{.Detail}}"
+
+[err_missing_gateway_url]
+other = "బ్యాకెండ్ Grok Bot గేట్‌వే URL-ని తిరిగి ఇవ్వలేదు."
+
+[box_invalid_host]
+other = "(చెల్లని హోస్ట్)"
+
+[err_stream_frame_too_large]
+other = "బ్యాకెండ్ స్ట్రీమ్ ఫ్రేమ్ పరిమాణ పరిమితిని మించింది."
+
+[err_stream_unsupported_flags]
+other = "బ్యాకెండ్ స్ట్రీమ్‌లో మద్దతు లేని ఫ్రేమ్ ఫ్లాగ్‌లు ఉన్నాయి: 0x{{.Flags}}"
+
+[err_stream_decompress]
+other = "బ్యాకెండ్ స్ట్రీమ్ ఫ్రేమ్‌ను డీకంప్రెస్ చేయడం విఫలమైంది: {{.Err}}"
+
+[err_stream_decompress_read]
+other = "డీకంప్రెస్ చేసిన బ్యాకెండ్ స్ట్రీమ్ ఫ్రేమ్‌ను చదవడం విఫలమైంది: {{.Err}}"
+
+[err_stream_decompress_verify]
+other = "డీకంప్రెస్ చేసిన బ్యాకెండ్ స్ట్రీమ్ ఫ్రేమ్‌ను ధృవీకరించడం విఫలమైంది: {{.Err}}"
+
+[err_stream_json_parse]
+other = "బ్యాకెండ్ స్ట్రీమ్ ఫ్రేమ్‌లో JSON పార్స్ చేయడం విఫలమైంది: {{.Err}}"
+
+[err_missing_backend_params]
+other = "బ్యాకెండ్ కనెక్షన్ పారామీటర్లు లోపించాయి."
+
+[err_missing_watch_agent_ids]
+other = "పర్యవేక్షించడానికి లక్ష్య సెషన్ ID-లు లోపించాయి."
+
+[err_connect_prefix]
+other = "{{.Target}} కనెక్షన్ విఫలమైంది: "
+
+[err_connect_detail]
+other = "{{.Target}} కనెక్షన్ విఫలమైంది: {{.Detail}}"
+
+[err_stream_stalled]
+other = "బ్యాకెండ్ ఈవెంట్ స్ట్రీమ్ ఆగిపోయింది; మళ్ళీ కనెక్ట్ అవుతోంది."
+
+[err_sse_connect_http]
+other = "/events కనెక్షన్ విఫలమైంది (HTTP {{.Status}}): {{.Detail}}"
+
+[err_sse_event_too_large]
+one = "గేట్‌వే SSE ఈవెంట్ పరిమాణ పరిమితిని మించింది ({{.Limit}} బైట్)."
+other = "గేట్‌వే SSE ఈవెంట్ పరిమాణ పరిమితిని మించింది ({{.Limit}} బైట్లు)."
+
+[card_desktop_fallback_detail]
+other = "ఈ అభ్యర్థనను Grok Bot డెస్క్‌టాప్ యాప్‌లో నిర్వహించాలి."
+
+[turn_failure_default]
+other = "టర్న్ విఫలమైంది."
+
+[err_base64_empty]
+other = "ఖాళీ కంటెంట్"
+
+[err_base64_decode]
+other = "Base64 డీకోడ్ విఫలమైంది"
+
+[err_no_gateway_or_backend]
+other = "అందుబాటులో ఉన్న గేట్‌వే లేదా బ్యాకెండ్ కనెక్షన్ లేదు."
+
+[err_delete_no_gateway]
+other = "{{.Name}}-ని తొలగించడం విఫలమైంది: లోకల్ రికార్డును తొలగించడానికి శాండ్‌బాక్స్ గేట్‌వేను చేరుకోలేకపోయాము."
+
+[err_delete_gateway_refused]
+other = "{{.Name}}-ని తొలగించడం విఫలమైంది: గేట్‌వే తొలగింపు అభ్యర్థనను తిరస్కరించింది."
+
+[err_delete_failed_err]
+other = "{{.Name}}-ని తొలగించడం విఫలమైంది: {{.Err}}"
+
+[err_delete_still_present]
+other = "{{.Name}}-ని తొలగించడం విఫలమైంది: bot ఇంకా జాబితాలో ఉంది."
+
+[err_secrets_plaintext]
+other = "ఎన్‌క్రిప్ట్ చేయని క్రెడెన్షియల్ ఫార్మాట్‌ను చదవడానికి నిరాకరించబడింది."
+
+[err_secrets_invalid_scope]
+other = "చెల్లని క్రెడెన్షియల్ స్కోప్ ఫార్మాట్."
+
+[err_secrets_missing_decryptor]
+other = "లోకల్ క్రెడెన్షియల్ డీక్రిప్టర్ లోపించింది."
+
+[err_secrets_unsupported_file_key]
+other = "క్రెడెన్షియల్స్ మద్దతు లేని ఫైల్ కీకి బంధించబడ్డాయి."
+
+[err_secrets_missing_encryptor]
+other = "లోకల్ క్రెడెన్షియల్ ఎన్‌క్రిప్టర్ లోపించింది."
+
+[err_secrets_missing_field]
+other = "ఎన్‌క్రిప్ట్ చేసిన క్రెడెన్షియల్ ఫీల్డ్ లోపించింది"
+
+[err_secrets_unsupported_version]
+other = "మద్దతు లేని Grok Bot లోకల్ క్రెడెన్షియల్ వెర్షన్."
+
+[err_secrets_parse_accounts]
+other = "Grok Bot ఖాతా డేటాను పార్స్ చేయలేకపోయాము; డెస్క్‌టాప్ యాప్‌లో మళ్ళీ సైన్ ఇన్ చేయండి."
+
+[err_secrets_not_found]
+other = "Grok Bot లాగిన్ డేటా కనుగొనబడలేదు; ముందుగా డెస్క్‌టాప్ యాప్‌లో సైన్ ఇన్ చేయండి."
+
+[err_secrets_read]
+other = "Grok Bot లాగిన్ డేటాను చదవలేకపోయాము: {{.Err}}"
+
+[err_secrets_invalid_format]
+other = "చెల్లని Grok Bot లాగిన్ డేటా ఫార్మాట్."
+
+[err_secrets_no_active_account]
+other = "సైన్ ఇన్ చేసిన Grok Bot ఖాతా లేదు; ముందుగా డెస్క్‌టాప్ యాప్‌లో సైన్ ఇన్ చేయండి."
+
+[err_secrets_writeback_missing]
+other = "లోకల్ క్రెడెన్షియల్స్ ఫైల్ ఇకపై లేదు; రిఫ్రెష్ చేసిన టోకెన్ రైట్‌బ్యాక్ దాటవేయబడుతోంది."
+
+[err_secrets_writeback_read]
+other = "లోకల్ క్రెడెన్షియల్స్ ఫైల్ చదవలేకపోయాము; రిఫ్రెష్ చేసిన టోకెన్ రైట్‌బ్యాక్ దాటవేయబడుతోంది: {{.Err}}"
+
+[err_secrets_writeback_format]
+other = "చెల్లని లోకల్ క్రెడెన్షియల్స్ ఫైల్ ఫార్మాట్; రిఫ్రెష్ చేసిన టోకెన్ రైట్‌బ్యాక్ దాటవేయబడుతోంది."
+
+[err_secrets_writeback_account_removed]
+other = "ప్రస్తుత ఖాతా లోకల్ క్రెడెన్షియల్స్ నుండి తొలగించబడింది; రిఫ్రెష్ చేసిన టోకెన్ రైట్‌బ్యాక్ దాటవేయబడుతోంది."
+
+[err_secrets_writeback_multi_account]
+other = "లోకల్ క్రెడెన్షియల్స్ మల్టీ-అకౌంట్ ఫార్మాట్‌కు మారాయి; రిఫ్రెష్ చేసిన టోకెన్ రైట్‌బ్యాక్ దాటవేయబడుతోంది."
+
+[err_secrets_missing_path]
+other = "లోకల్ క్రెడెన్షియల్స్ ఫైల్ పథం లోపించింది."
+
+[err_session_missing]
+other = "లాగిన్ సెషన్ లోపించింది."
+
+[err_session_expired]
+other = "సెషన్ గడువు ముగిసింది; Grok Bot డెస్క్‌టాప్ యాప్‌ను తెరిచి మళ్ళీ సైన్ ఇన్ చేయండి."
+
+[err_session_dpop]
+other = "రిఫ్రెష్ టోకెన్ డెస్క్‌టాప్ DPoP ద్వారా రక్షించబడింది మరియు గడువు ముగిసింది; మీ సెషన్‌ను రిఫ్రెష్ చేయడానికి Grok Bot డెస్క్‌టాప్ యాప్‌ను తెరవండి."
+
+[err_session_no_refresh_token]
+other = "సెషన్‌లో రిఫ్రెష్ టోకెన్ లేదు; Grok Bot డెస్క్‌టాప్ యాప్‌ను తెరిచి మళ్ళీ సైన్ ఇన్ చేయండి."
+
+[err_refresh_request_prefix]
+other = "టోకెన్ రిఫ్రెష్ అభ్యర్థన విఫలమైంది: "
+
+[err_refresh_read_prefix]
+other = "టోకెన్ రిఫ్రెష్ ప్రతిస్పందన చదవడం విఫలమైంది: "
+
+[err_refresh_http_failed]
+other = "సెషన్ గడువు ముగిసింది మరియు టోకెన్ రిఫ్రెష్ విఫలమైంది (HTTP {{.Status}}); Grok Bot డెస్క్‌టాప్ యాప్‌ను తెరిచి మళ్ళీ సైన్ ఇన్ చేయండి."
+
+[err_refresh_invalid_response]
+other = "టోకెన్ రిఫ్రెష్ పార్స్ చేయలేని ప్రతిస్పందనను ఇచ్చింది; Grok Bot డెస్క్‌టాప్ యాప్‌ను తెరిచి మళ్ళీ సైన్ ఇన్ చేయండి."
+
+[err_refresh_revoked]
+other = "సర్వర్ ద్వారా సెషన్ రద్దు చేయబడింది; Grok Bot డెస్క్‌టాప్ యాప్‌ను తెరిచి మళ్ళీ సైన్ ఇన్ చేయండి."
+
+[err_refresh_missing_access]
+other = "టోకెన్ రిఫ్రెష్ ప్రతిస్పందనలో కొత్త యాక్సెస్ టోకెన్ లేదు; Grok Bot డెస్క్‌టాప్ యాప్‌ను తెరిచి మళ్ళీ సైన్ ఇన్ చేయండి."
+
+[platform_macos_keychain]
+other = "macOS Keychain"
+
+[err_platform_unsupported_appdata]
+other = "ఈ ప్లాట్‌ఫారమ్‌లో Grok Bot డేటా డైరెక్టరీ ఆటోమేటిక్ శోధనకు మద్దతు లేదు; కాన్ఫిగ్‌లో app_data_dir సెట్ చేయండి."
+
+[err_platform_unsupported_secrets]
+other = "ఈ ప్లాట్‌ఫారమ్‌లో ఎన్‌క్రిప్ట్ చేసిన Grok Bot లోకల్ క్రెడెన్షియల్స్ చదవడానికి మద్దతు లేదు."
+
+[err_platform_dpapi_empty_key]
+other = "Grok Bot లోకల్ ఎన్‌క్రిప్షన్ కీ ఖాళీగా ఉంది."
+
+[err_platform_dpapi_unprotect]
+other = "ప్రస్తుత Windows వినియోగదారు DPAPI ద్వారా Grok Bot లోకల్ కీని డీక్రిప్ట్ చేయలేరు; Grok Bot లో సైన్ ఇన్ చేయడానికి ఉపయోగించిన అదే Windows ఖాతాలో రన్ చేయండి."
+
+[err_platform_key_length]
+other = "ఊహించని Grok Bot లోకల్ కీ పొడవు."
+
+[err_platform_windows_appdata]
+other = "Grok Bot డేటా డైరెక్టరీని గుర్తించలేకపోయాము: APPDATA లేదా వినియోగదారు హోమ్ డైరెక్టరీ ఏదీ సెట్ చేయబడలేదు."
+
+[err_platform_darwin_appdata]
+other = "Grok Bot డేటా డైరెక్టరీని గుర్తించలేకపోయాము: వినియోగదారు హోమ్ డైరెక్టరీ తెలియదు."
+
+[err_platform_linux_appdata]
+other = "Grok Bot డేటా డైరెక్టరీని గుర్తించలేకపోయాము: XDG_CONFIG_HOME లేదా వినియోగదారు హోమ్ డైరెక్టరీ ఏదీ సెట్ చేయబడలేదు."
+
+[err_platform_missing_dpapi]
+other = "Windows DPAPI unprotect ఫంక్షన్ లోపించింది."
+
+[err_platform_read_local_state]
+other = "Grok Bot Local State చదవలేకపోయాము: {{.Err}}"
+
+[err_platform_missing_encrypted_key]
+other = "Grok Bot Local State లో ఎన్‌క్రిప్ట్ చేసిన కీ లోపించింది."
+
+[err_platform_bad_key_base64]
+other = "Grok Bot ఎన్‌క్రిప్ట్ చేసిన కీలో చెల్లని Base64 ఫార్మాట్."
+
+[err_platform_unsupported_key_format]
+other = "మద్దతు లేని Grok Bot కీ ఎన్‌క్రిప్షన్ ఫార్మాట్ (DPAPI ఆశించబడింది)."
+
+[err_platform_cred_base64]
+other = "క్రెడెన్షియల్స్ Base64 డీకోడ్ చేయడం విఫలమైంది."
+
+[err_platform_cred_v10]
+other = "క్రెడెన్షియల్స్ ఆశించిన v10 ఎన్‌క్రిప్షన్ ఫార్మాట్‌కు సరిపోలడం లేదు."
+
+[err_platform_cred_gcm]
+other = "AES-256-GCM తో క్రెడెన్షియల్స్ డీక్రిప్ట్ చేయడం విఫలమైంది."
+
+[err_platform_missing_keyring_reader]
+other = "సిస్టమ్ కీరింగ్ రీడర్ లోపించింది."
+
+[err_platform_keyring_empty]
+other = "సిస్టమ్ కీరింగ్ ఖాళీ పాస్‌వర్డ్‌ను తిరిగి ఇచ్చింది."
+
+[err_platform_cred_format]
+other = "క్రెడెన్షియల్స్ ఆశించిన ఎన్‌క్రిప్షన్ ఫార్మాట్‌కు సరిపోలడం లేదు."
+
+[err_platform_cred_length]
+other = "చెల్లని క్రెడెన్షియల్ సైఫర్‌టెక్స్ట్ పొడవు."
+
+[err_platform_cred_cbc_utf8]
+other = "చెల్లని AES-128-CBC డీక్రిప్ట్ చేసిన క్రెడెన్షియల్ అవుట్‌పుట్."
+
+[err_platform_cred_cbc]
+other = "AES-128-CBC తో క్రెడెన్షియల్స్ డీక్రిప్ట్ చేయడం విఫలమైంది."
+
+[err_platform_keyring_timeout]
+other = "{{.Source}} నుండి Grok Bot ఎన్‌క్రిప్షన్ పాస్‌వర్డ్ చదవడంలో సమయం ముగిసింది."
+
+[err_platform_keyring_missing_tool]
+other = "{{.Tool}} కనుగొనబడలేదు; {{.Source}} నుండి Grok Bot ఎన్‌క్రిప్షన్ పాస్‌వర్డ్ చదవలేకపోయాము."
+
+[err_platform_keyring_read]
+other = "{{.Source}} నుండి Grok Bot ఎన్‌క్రిప్షన్ పాస్‌వర్డ్ చదవడం విఫలమైంది; మీరు Grok Bot లో సైన్ ఇన్ చేసి ఉన్నారని మరియు కీరింగ్ అన్‌లాక్ అయిందని నిర్ధారించుకోండి."
+
+[err_platform_keyring_not_found]
+other = "{{.Source}} లో Grok Bot ఎన్‌క్రిప్షన్ పాస్‌వర్డ్ కనుగొనబడలేదు."
+
+[asar_meeting_join_consent_notice]
+other = "Bot ని మీటింగ్‌కు జోడించే ముందు ఎల్లప్పుడూ పాల్గొనేవారితో మాట్లాడండి. Bot ట్రాన్స్‌క్రైబ్ చేస్తోందని పాల్గొనేవారు చూడగలరు."
+
+[asar_card_title_meeting]
+other = "ముందు పాల్గొనేవారిని అడగండి"
+
+[asar_approval_sensitive_action]
+other = "సున్నితమైన చర్య"
+
+[asar_mcp_desc_with_server]
+other = "{{.ServerDisplayName}}-తో {{.Description}}"
+
+[asar_mcp_server_tool_dest]
+other = "{{.DestinationHint}} కోసం {{.ServerDisplayName}} టూల్ {{.ToolName}}-ని ఉపయోగించండి"
+
+[asar_mcp_server_tool]
+other = "{{.ServerDisplayName}} టూల్ {{.ToolName}}-ని ఉపయోగించండి"
+
+[asar_mcp_tool_dest]
+other = "{{.DestinationHint}} కోసం కనెక్ట్ చేసిన సేవ టూల్ {{.ToolName}}-ని ఉపయోగించండి"
+
+[asar_mcp_tool]
+other = "కనెక్ట్ చేసిన సేవ టూల్ {{.ToolName}}-ని ఉపయోగించండి"
+
+[asar_mcp_server]
+other = "{{.ServerDisplayName}}-ని ఉపయోగించండి"
+
+[asar_mcp_default]
+other = "కనెక్ట్ చేసిన సేవను ఉపయోగించండి"
+
+[asar_shell_host_desc_wd]
+other = "{{.WorkingDirectory}} నుండి మీ లోకల్ కంప్యూటర్‌లో {{.Description}}"
+
+[asar_shell_host_desc]
+other = "మీ లోకల్ కంప్యూటర్‌లో {{.Description}}"
+
+[asar_shell_host_wd]
+other = "{{.WorkingDirectory}} నుండి మీ లోకల్ కంప్యూటర్‌లో కమాండ్‌ను రన్ చేయండి"
+
+[asar_shell_host]
+other = "మీ లోకల్ కంప్యూటర్‌లో కమాండ్‌ను రన్ చేయండి"
+
+[asar_shell_box_desc_wd]
+other = "{{.WorkingDirectory}} నుండి Grok Bot యొక్క కంప్యూటర్‌లో {{.Description}}"
+
+[asar_shell_box_desc]
+other = "Grok Bot యొక్క కంప్యూటర్‌లో {{.Description}}"
+
+[asar_shell_box_wd]
+other = "{{.WorkingDirectory}} నుండి Grok Bot యొక్క కంప్యూటర్‌లో కమాండ్‌ను రన్ చేయండి"
+
+[asar_shell_box]
+other = "Grok Bot యొక్క కంప్యూటర్‌లో కమాండ్‌ను రన్ చేయండి"
+
+[asar_phone_call]
+other = "{{.Destination}}-కి ఫోన్ కాల్ చేయండి"
+
+[asar_phone_call_context]
+other = "మీ కాల్‌తో సందర్భాన్ని షేర్ చేయండి"
+
+[asar_meeting_schedule]
+other = "షెడ్యూల్ చేయండి: {{.Meeting}}"
+
+[asar_meeting_join]
+other = "చేరండి: {{.Meeting}}"
+
+[asar_meeting_instruction]
+other = "{{.Meeting}} మీటింగ్ కోసం సూచనను సేవ్ చేయండి: “{{.Instruction}}”"
+
+[asar_approval_needed]
+other = "ఆమోదం అవసరం: {{.Resolved}}"
+
+[asar_approval_claim_email]
+other = "{{.Address}}-ని తీసుకోవడానికి ఆమోదం అవసరం"
+
+[asar_card_cookie_origin]
+other = "Bot మీ ప్రస్తుత లాగిన్‌లను ఉపయోగించాలనుకుంటోంది"
+
+[asar_card_connector_grant]
+other = "ఈ టర్న్ కోసం {{.Connector}}-ని అనుమతించండి"
+
+[asar_card_virtual_card]
+other = "{{.MerchantName}} కోసం కార్డ్‌ను ఆమోదించండి"
+
+[asar_card_publish_proposal]
+other = "{{.Slug}}-ని పబ్లిష్ చేయాలా?"
+
+[asar_card_x_money]
+other = "X యాప్‌లో ఆమోదించండి"
+
+[asar_card_wallet_shop]
+other = "Shop-లో ఆమోదించండి"
+
+[asar_card_credential_request_default]
+other = "1Password యాక్సెస్ అభ్యర్థన"

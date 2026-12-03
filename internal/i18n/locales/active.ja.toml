@@ -1,0 +1,974 @@
+[list_separator]
+other = "、"
+
+[help_usage]
+other = '''grokbot — ローカルの Grok Bot デスクトップセッションを再利用する CLI クライアント
+
+使い方
+  grokbot whoami
+  grokbot config [init [--force] | path]
+  grokbot box
+  grokbot agents
+  grokbot create <名前> [説明]
+  grokbot delete --agent <名前またはID>
+  grokbot send [--agent <名前またはID>] [--from <送信元bot> [--to <送信先bot>]] [--attach <ファイルパス>]... [--reply-to <エントリID> [--quote <引用>]] [--wait] [--timeout <秒>] [<メッセージ>]
+  grokbot agent-send --from <送信元bot> --to <送信先bot> [--reply-to <エントリID>] [--wait] [--timeout <秒>] <メッセージ>
+  grokbot wait [--agent <名前またはID>] [--nonce <nonce>] [--timeout <秒>]
+  grokbot tail [--agent <名前またはID>] [--limit <件数>]
+  grokbot stop [--agent <名前またはID>]
+  grokbot pending [--agent <名前またはID>]
+  grokbot reply [--agent <名前またはID>] [--entry <エントリID>] [--wait] [--timeout <秒>] <選択肢またはテキスト>
+  grokbot allow [--agent <名前またはID>] [--entry <エントリID>] [--always] [--wait] [--timeout <秒>]
+  grokbot deny [--agent <名前またはID>] [--entry <エントリID>] [--wait] [--timeout <秒>]
+  grokbot health
+  grokbot call [--backend] <コマンド> [--body <JSON>] [--unsafe]
+
+グローバルオプション
+  --config <パス>       TOML 設定ファイルのパス（デフォルト: ~/.grokbot/config.toml、GROKBOT_CONFIG も可）
+  --proxy <プロキシ>    このコマンドでのみプロキシを上書き（http://127.0.0.1:10808, socks5://127.0.0.1:10808, direct, system, env, auto）
+  --lang <言語>         表示言語を設定（例: en, zh-CN, ja, auto; GROKBOT_LANG や config.toml も可）
+  --debug               stderr にデバッグログを出力（GROKBOT_DEBUG も可; --json または GROKBOT_LOG_FORMAT=json 指定時は JSONL を出力）
+  --log-level <レベル>  ログレベルを設定（silent, warn, debug; GROKBOT_LOG_LEVEL や config.toml も可）
+  --json                JSON 形式で出力
+
+注記
+  認証情報はサインイン済みのローカル Grok Bot アプリから読み取られます。アクセストークンは出力されません。
+  agents と create にはそれぞれエイリアス list と new を使用できます。
+  * が付いているセッションはデスクトップアプリで最後に選択された bot です。--agent（または -a）で対象 bot を指定できます。
+  --wait は現在のターンが完了するまで待機します（デフォルト --timeout 180s）。確認待ちの選択肢や承認カードが現れた場合は、早期に終了して一覧を表示します。
+  allow はデフォルトで今回のみ操作を許可します。--always を指定すると同様の操作を恒久的に許可します。deny は今回の操作を拒否します。
+'''
+
+[template_config]
+other = '''# Grok Bot CLI 設定ファイル
+# デフォルトのパス: ~/.grokbot/config.toml
+# --config <パス> または環境変数 GROKBOT_CONFIG でも指定できます
+
+# Grok Bot デスクトップ版のデータディレクトリ（空欄の場合は OS のデフォルトを使用: Windows %APPDATA%\Grok Bot、macOS ~/Library/Application Support/Grok Bot、Linux $XDG_CONFIG_HOME/Grok Bot または ~/.config/Grok Bot）
+app_data_dir = ""
+
+# バックエンドの Connect RPC エンドポイント URL
+backend_url = "https://api2.cursor.sh"
+
+# 表示言語: 空欄または "auto" にすると OS のロケールに従います（未対応の場合は "en" にフォールバック）
+# --lang <言語> または環境変数 GROKBOT_LANG でも上書きできます
+lang = ""
+
+# ログレベル: 空欄の場合、release ビルドでは "warn"、debug ビルドでは "debug" がデフォルトになります
+# 指定可能な値: "silent"（ログなし）、"warn"（フォールバック、内容欠損、書き戻し失敗、待機タイムアウト/エラー）、"debug"（リクエストとストリームの詳細）
+# --debug、--log-level <レベル>、または環境変数 GROKBOT_DEBUG / GROKBOT_LOG_LEVEL でも上書きできます（形式は GROKBOT_LOG_FORMAT=text|json で指定）
+log_level = ""
+
+[proxy]
+# プロキシモード:
+#   "auto"   - 下の url が設定されていればそれを使用し、未設定の場合は HTTPS_PROXY / ALL_PROXY / HTTP_PROXY、Windows システムプロキシ、一般的なローカルプロキシポートを確認（デフォルト）
+#   "fixed"  - 常に下の url（または backend / gateway の個別設定）を使用
+#   "system" - Windows システムプロキシのみ読み取り（HKCU Internet Settings）
+#   "env"    - 環境変数 HTTPS_PROXY / ALL_PROXY / HTTP_PROXY / NO_PROXY のみ使用
+#   "direct" - プロキシを使用せず直接接続
+mode = "auto"
+
+# 共通プロキシ URL（http://、https://、socks5://、socks5h:// に対応）
+# 例: "http://127.0.0.1:10808" または "socks5://127.0.0.1:10808"
+url = ""
+
+# 任意: backend と gateway に個別のプロキシを指定（mode と url より優先）
+# プロキシ URL、または "direct" / "system" / "env" を指定可能。空欄の場合は上の共通設定を使用
+# backend は api2.cursor.sh 向け、gateway は EnsureSandBox が返すサンドボックスゲートウェイ向け
+backend = ""
+gateway = ""
+
+# プロキシをバイパスする宛先リスト（カンマまたはセミコロン区切り: ドメイン、.サフィックス、IP、CIDR、127.*、<local>）
+no_proxy = "localhost,127.0.0.1,::1"
+'''
+
+[err_invalid_locale]
+other = "未対応の言語 {{.Value}} です（\"auto\" または次のいずれかを指定してください: {{.Supported}}）"
+
+[err_invalid_locale_source]
+other = "{{.Target}} の言語 {{.Value}} が無効です（\"auto\" または次のいずれかを指定してください: {{.Supported}}）"
+
+[err_wait_session_uninitialized]
+other = "待機セッションが初期化されていません。"
+
+[turn_timeout_notice]
+other = "待機がタイムアウトしました（リモートタスクは中断されず実行中です）。ここまでの出力:"
+
+[turn_timeout_hint_nonce]
+other = "後で grokbot wait --nonce {{.Nonce}} を実行すると続きの結果を取得できます。"
+
+[turn_timeout_hint_no_nonce]
+other = "後で grokbot wait、grokbot pending、または grokbot tail を実行して最新の状態と結果を確認してください。"
+
+[turn_needs_you_notice]
+other = "現在のターンは保留中のユーザーリクエストにより一時停止しています:"
+
+[turn_failure_notice]
+other = "現在のターンが失敗しました: {{.Summary}}"
+
+[cmd_config_init_done]
+other = "デフォルト設定ファイルを書き込みました: {{.Path}}"
+
+[config_state_uncreated]
+other = "未作成（デフォルトを使用中。grokbot config init で生成できます）"
+
+[config_state_loaded]
+other = "読み込み済み"
+
+[config_line_config]
+other = "設定                  {{.Path}}（{{.State}}）"
+
+[config_line_data]
+other = "データ                {{.AppDataDir}}"
+
+[config_line_backend]
+other = "バックエンド          {{.BackendURL}}"
+
+[config_line_language]
+other = "言語                  {{.Locale}}  [{{.Source}}]"
+
+[config_line_log]
+other = "ログ                  {{.Level}}  [{{.Source}}]"
+
+[config_line_proxy_mode]
+other = "プロキシモード        {{.Mode}}"
+
+[config_line_proxy_backend]
+other = "バックエンドプロキシ  {{.Proxy}}  [{{.Source}}]"
+
+[config_line_proxy_gateway]
+other = "ゲートウェイプロキシ  {{.Proxy}}  [{{.Source}}]"
+
+[unknown]
+other = "不明"
+
+[whoami_no_email]
+other = "(メールなし)"
+
+[whoami_line_account]
+other = "アカウント  {{.Email}}"
+
+[whoami_line_team]
+other = "チーム      {{.TeamID}}"
+
+[whoami_line_expires]
+other = "有効期限    {{.Expires}}"
+
+[usage_create]
+other = "使い方: grokbot create <名前> [説明]"
+
+[cmd_create_done]
+other = "作成しました: {{.Name}}  {{.ID}}"
+
+[box_token_missing]
+other = "なし"
+
+[box_token_ready]
+other = "あり"
+
+[box_line_host]
+other = "ホスト      {{.Host}}"
+
+[box_line_state]
+other = "状態        {{.State}}"
+
+[box_line_cluster]
+other = "クラスター  {{.Cluster}}"
+
+[box_line_token]
+other = "トークン    {{.Token}}"
+
+[health_ok]
+other = "ゲートウェイ正常"
+
+[health_unhealthy]
+other = "ゲートウェイ異常"
+
+[err_agent_send_missing_from]
+other = "--from <送信元bot> で送信元 bot を指定してください。"
+
+[err_agent_send_missing_to]
+other = "--to または --agent で送信先 bot を指定してください。"
+
+[err_agent_send_no_attach]
+other = "bot 間のメッセージでは添付ファイルをサポートしていません。--attach を外してください。"
+
+[err_agent_send_no_quote]
+other = "bot 間のメッセージでは --quote を使用できません。"
+
+[err_missing_message_text]
+other = "送信するメッセージを入力してください。"
+
+[err_agent_send_refused]
+other = "bot メッセージの送信がバックエンドにより拒否されました: {{.Code}}"
+
+[cmd_agent_send_done]
+other = "{{.From}} から {{.To}} へ送信しました（{{.Code}}）"
+
+[err_delete_missing_target]
+other = "削除には対象の指定が必要です: grokbot delete --agent <名前またはID>"
+
+[cmd_delete_done]
+other = "削除しました: {{.Name}}"
+
+[cmd_stop_done]
+other = "停止しました: {{.Name}}"
+
+[cmd_stop_not_running]
+other = "{{.Name}} は現在実行中ではありません"
+
+[err_widget_invalid_option]
+other = "無効な選択肢です。指定可能な値: {{.Options}}"
+
+[usage_reply]
+other = "使い方: grokbot reply <選択肢またはテキスト>"
+
+[err_reply_submit_failed]
+other = "送信に失敗しました: {{.Reason}}"
+
+[err_reply_not_accepted]
+other = "送信に失敗しました: サーバーが返信を受理しませんでした。"
+
+[cmd_reply_done]
+other = "返信しました: {{.Value}}"
+
+[err_card_desktop_only]
+other = "この承認リクエストは Grok Bot デスクトップアプリで処理する必要があります。"
+
+[err_card_missing_request_id]
+other = "このリクエストには requestId がないため送信できません。"
+
+[err_approval_refused]
+other = "承認リクエストがサーバーにより拒否されました: {{.Reason}}"
+
+[err_approval_not_accepted]
+other = "承認リクエストがサーバーに受理されませんでした。"
+
+[cmd_allow_done]
+other = "許可しました: {{.EntryID}}（{{.Resolution}}）"
+
+[cmd_deny_done]
+other = "拒否しました: {{.EntryID}}（{{.Resolution}}）"
+
+[err_attach_empty_path]
+other = "--attach には有効なファイルパスを指定してください。"
+
+[err_send_empty]
+other = "メッセージ本文を入力するか、--attach で添付ファイルを指定してください。"
+
+[err_quote_requires_reply_to]
+other = "--quote は --reply-to と併用する必要があります。"
+
+[err_send_failed_reason]
+other = "メッセージの送信に失敗しました: {{.Reason}}"
+
+[err_send_failed]
+other = "メッセージの送信に失敗しました。"
+
+[err_send_unknown_delivery]
+other = "バックエンドから不明な配信ステータスが返されました: {{.Delivery}}"
+
+[err_send_rejected_code]
+other = "メッセージがサーバーにより拒否されました: {{.Code}}"
+
+[err_send_rejected]
+other = "メッセージがサーバーにより拒否されました。"
+
+[err_send_unconfirmed]
+other = "サーバーがメッセージの配信を確認しませんでした。"
+
+[cmd_send_done]
+other = "{{.Name}} に送信しました"
+
+[usage_call_backend]
+other = "使い方: grokbot call --backend <メソッド> [--body <JSON>] [--unsafe]"
+
+[usage_call]
+other = "使い方: grokbot call [--backend] <コマンド> [--body <JSON>] [--unsafe]"
+
+[err_call_unsafe_backend]
+other = "バックエンドメソッド {{.Name}} はサーバー状態を変更するか機密情報を読み取ります。実行するには --unsafe を指定してください。"
+
+[err_call_unsafe_gateway]
+other = "コマンド {{.Name}} はホストの状態や認証情報を変更します。実行するには --unsafe を指定してください。"
+
+[err_body_invalid_json]
+other = "--body が有効な JSON ではありません。"
+
+[err_body_must_be_object]
+other = "--backend 呼び出し時の --body は JSON オブジェクトである必要があります。"
+
+[err_flag_empty]
+other = "{{.Flag}} は空にできません。"
+
+[err_canceled]
+other = "操作がキャンセルされました。"
+
+[err_timeout_out_of_range]
+other = "--timeout が許容範囲外です。"
+
+[err_unknown_command]
+other = "不明なコマンドです: {{.Command}}。使い方は grokbot help を実行してください。"
+
+[err_flag_invalid_bool]
+other = "{{.Flag}} の値が無効です: {{.Value}}（指定可能: true, false）。"
+
+[err_flag_unknown]
+other = "不明なフラグです: {{.Flag}}。"
+
+[err_flag_missing_value]
+other = "フラグ {{.Flag}} には値が必要です。"
+
+[err_flag_positive_int]
+other = "--{{.Flag}} は正の整数である必要があります。"
+
+[err_flag_positive_float]
+other = "--{{.Flag}} は正の数である必要があります。"
+
+[err_home_dir_unknown]
+other = "ユーザーのホームディレクトリを特定できません。--config で設定ファイルのパスを指定してください。"
+
+[err_config_read]
+other = "設定ファイル {{.Path}} を読み取れません: {{.Err}}"
+
+[err_config_parse]
+other = "設定ファイル {{.Path}} の解析に失敗しました: {{.Err}}"
+
+[err_config_unknown_keys]
+other = "設定ファイル {{.Path}} に不明なキーが含まれています: {{.Keys}}"
+
+[err_config_lang]
+other = "lang: {{.Err}}"
+
+[err_config_log_level]
+other = "log_level: {{.Err}}"
+
+[err_proxy_flag_invalid]
+other = "--proxy の値が無効です: {{.Err}}"
+
+[err_proxy_mode_invalid]
+other = "proxy.mode が無効です: {{.Value}}（指定可能: auto, fixed, system, env, direct）"
+
+[err_proxy_url_invalid]
+other = "proxy.url が無効です: {{.Err}}"
+
+[err_proxy_fixed_requires_url]
+other = "proxy.mode が \"fixed\" の場合、proxy.url（または proxy.backend / proxy.gateway）の指定が必要です。"
+
+[err_proxy_target_invalid]
+other = "{{.Field}} が無効です: {{.Err}}"
+
+[err_config_exists]
+other = "設定ファイルは既に存在します: {{.Path}}（上書きするには --force を指定）"
+
+[err_config_mkdir]
+other = "設定ディレクトリの作成に失敗しました: {{.Err}}"
+
+[err_config_write]
+other = "設定ファイルの書き込みに失敗しました: {{.Err}}"
+
+[err_log_level_invalid]
+other = "ログレベル {{.Value}} が無効です（指定可能: silent, warn, debug）"
+
+[err_env_debug_invalid]
+other = "GROKBOT_DEBUG の値が無効です: {{.Value}}（指定可能: 0, 1, true, false, json）"
+
+[err_env_log_level]
+other = "GROKBOT_LOG_LEVEL が無効です: {{.Err}}"
+
+[err_flag_log_level]
+other = "--log-level が無効です: {{.Err}}"
+
+[err_env_log_format_invalid]
+other = "GROKBOT_LOG_FORMAT の値が無効です: {{.Value}}（指定可能: text, json）"
+
+[err_proxy_empty]
+other = "プロキシ URL が空です"
+
+[err_proxy_invalid_format]
+other = "プロキシ URL の形式が無効です"
+
+[err_proxy_unsupported_scheme]
+other = "未対応のプロキシスキーム {{.Scheme}} です（対応: http, https, socks5, socks5h）"
+
+[err_proxy_missing_host]
+other = "プロキシ URL にホスト名がありません"
+
+[err_proxy_env_invalid]
+other = "環境変数 {{.Var}} のプロキシ URL が無効です: {{.Err}}"
+
+[err_proxy_windows_invalid]
+other = "Windows システムプロキシ URL が無効です: {{.Err}}"
+
+[err_no_agents_available]
+other = "利用可能な bot がありません。grokbot create または Grok Bot デスクトップアプリで作成してください。"
+
+[err_multiple_agents_no_default]
+other = "複数の bot があり、デスクトップアプリで既定の bot が選択されていません。--agent <名前またはID> で指定してください。"
+
+[err_ambiguous_agent_id]
+other = "{{.Query}} に複数の bot が一致しました。ID で対象を指定してください。"
+
+[err_ambiguous_agent_exact_or_id]
+other = "{{.Query}} に複数の bot が一致しました。完全な名前または ID を指定してください。"
+
+[err_agent_not_found]
+other = "{{.Query}} に一致する bot が見つかりません。grokbot agents で一覧を確認してください。"
+
+[agent_state_running]
+other = "実行中"
+
+[agent_state_pending]
+other = "保留中"
+
+[agent_state_idle]
+other = "待機中"
+
+[agent_badge_group]
+other = "[グループ] "
+
+[agents_empty]
+other = "利用可能なセッションがありません。"
+
+[agent_unnamed]
+other = "(名称未設定)"
+
+[agent_list_row]
+other = "{{.Mark}} {{.Badge}}{{.Name}}\t{{.State}}\t未読 {{.Unread}}\t{{.ID}}"
+
+[card_title_widget]
+other = "オプション選択"
+
+[card_title_local_tool]
+other = "ローカルツールの許可"
+
+[card_title_auto_review]
+other = "承認が必要"
+
+[card_title_desktop]
+other = "デスクトップ承認"
+
+[card_heading_with_author]
+other = "{{.Index}}. {{.Title}}（{{.Author}}）  {{.EntryID}}"
+
+[cards_none]
+other = "保留中のリクエストはありません。"
+
+[err_cards_none]
+other = "保留中のリクエストはありません。"
+
+[err_card_not_found]
+other = "エントリ {{.EntryID}} が見つかりません。"
+
+[err_cards_multiple]
+other = "複数の保留中リクエストがあります。grokbot pending で一覧を確認し、--entry <ID> で指定してください。"
+
+[speaker_bot_pair]
+other = "bot {{.From}} -> {{.To}}"
+
+[speaker_from_bot]
+other = "bot {{.From}} から"
+
+[speaker_to_bot]
+other = "bot {{.To}} へ"
+
+[speaker_user]
+other = "ユーザー"
+
+[attachment_unnamed_file]
+other = "名称未設定ファイル"
+
+[attachment_line]
+other = "[添付] {{.Name}}{{.Dim}}"
+
+[attachment_line_path]
+other = "[添付] {{.Name}}{{.Dim}}  {{.Path}}"
+
+[attachment_alt_line]
+other = "代替テキスト: {{.Alt}}"
+
+[attachment_unnamed_user]
+other = "名称未設定の添付ファイル"
+
+[speaker_notice]
+other = "システム通知"
+
+[visualization_title]
+other = "[チャート] {{.Title}}"
+
+[visualization_empty]
+other = "[チャート]"
+
+[widget_replied]
+other = "返信済み: {{.Answer}}"
+
+[tail_empty]
+other = "(表示するメッセージはありません)"
+
+[turn_no_new_text]
+other = "(このターンでの新しいテキスト返信はありません)"
+
+[err_use_box_too_many_uploads]
+other = "同時アップロード数が多すぎます。後でもう一度お試しください"
+
+[err_use_box_team_unavailable]
+other = "チーム環境を利用できません"
+
+[err_use_box_computer_unreachable]
+other = "ホストに到達できません"
+
+[err_use_box_server_write_failed]
+other = "サーバー側で添付ファイルの書き込みに失敗しました"
+
+[err_attach_refusal_too_large]
+other = "ファイルサイズが上限を超えています"
+
+[err_attach_refusal_agent_full]
+other = "このセッションの添付ファイル保存容量がいっぱいです"
+
+[err_attach_refusal_expired]
+other = "アップロードセッションの有効期限が切れました"
+
+[err_attach_refusal_incomplete]
+other = "アップロードのチャンクが不完全です"
+
+[err_attach_refusal_size_mismatch]
+other = "アップロードされたサイズが宣言されたサイズと一致しません"
+
+[err_attach_refusal_not_an_image]
+other = "有効な画像ファイルではありません"
+
+[err_attach_refusal_target_changed]
+other = "対象セッションが変更されました"
+
+[err_attach_refusal_unsupported_type]
+other = "未対応のファイル形式です"
+
+[err_error_code]
+other = "エラーコード {{.Code}}"
+
+[err_attach_missing_put_url]
+other = "オブジェクトストレージのアップロード URL がありません。"
+
+[err_attach_chunks_no_path]
+other = "バックエンドのチャンクアップロードから添付ファイルパスが返されませんでした。"
+
+[err_attach_presign_single]
+other = "添付ファイル {{.File}} のアップロード URL 取得に失敗しました: {{.Err}}"
+
+[err_attach_put_failed]
+other = "添付ファイル {{.File}} のオブジェクトストレージへのアップロードに失敗しました: {{.Err}}"
+
+[err_attach_presign_parts]
+other = "添付ファイル {{.File}} のマルチパートアップロード URL 取得に失敗しました: {{.Err}}"
+
+[err_attach_refused]
+other = "バックエンドが添付ファイル {{.File}} のアップロードを拒否しました: {{.Reason}}"
+
+[err_attach_missing_part_url]
+other = "バックエンドが添付ファイル {{.File}} のパート {{.Part}} のアップロード URL を返しませんでした。"
+
+[err_attach_put_part_failed]
+other = "添付ファイル {{.File}} のパート {{.Part}} をオブジェクトストレージへアップロードできませんでした: {{.Err}}"
+
+[err_attach_stat]
+other = "添付ファイル {{.Path}} の情報を取得できません: {{.Err}}"
+
+[err_attach_is_dir]
+other = "添付ファイルのパスにディレクトリは指定できません: {{.Path}}"
+
+[err_attach_too_large]
+other = "添付ファイル {{.Path}} がサイズ上限（256 MiB）を超えています。"
+
+[err_attach_invalid_name]
+other = "添付ファイル名が無効です: {{.Path}}"
+
+[err_attach_read]
+other = "添付ファイル {{.Path}} の読み取りに失敗しました: {{.Err}}"
+
+[err_attach_begin]
+other = "添付ファイル {{.File}} のアップロード開始に失敗しました: {{.Err}}"
+
+[err_request_refused]
+other = "リクエストが拒否されました"
+
+[err_attach_chunk_failed]
+other = "添付ファイル {{.File}} のアップロードに失敗しました: {{.Err}}"
+
+[err_attach_unsupported_mode]
+other = "バックエンドが未対応の添付ファイルアップロード方式を返しました: {{.Mode}}"
+
+[err_attach_403_fallback]
+other = "添付ファイル {{.File}} のオブジェクトストレージへのアップロードが HTTP 403 を返し、バックエンドチャンクアップロードへのフォールバックにも失敗しました: {{.Err}}"
+
+[err_attach_complete]
+other = "添付ファイル {{.File}} のアップロード完了処理に失敗しました: {{.Err}}"
+
+[err_attach_save_refused]
+other = "バックエンドが添付ファイル {{.File}} の保存を拒否しました: {{.Reason}}"
+
+[err_attach_missing_alias]
+other = "バックエンドが添付ファイル {{.File}} の保存パスを返しませんでした。"
+
+[err_response_too_large]
+other = "レスポンスボディがサイズ上限（{{.Limit}} バイト）を超えています。"
+
+[err_server_refused]
+other = "リクエストがサーバーにより拒否されました"
+
+[err_colon_prefix]
+other = "{{.Prefix}}: "
+
+[err_request_failed_prefix]
+other = "{{.Target}} リクエストに失敗しました: "
+
+[err_prefix_read_response]
+other = "{{.Prefix}}: レスポンスの読み取りに失敗しました: "
+
+[err_read_response_prefix]
+other = "{{.Target}} のレスポンス読み取りに失敗しました: "
+
+[err_connect_host_prefix]
+other = "Grok Bot ホストに接続できません"
+
+[err_target_failed_detail]
+other = "{{.Target}} に失敗しました: {{.Detail}}"
+
+[err_request_failed_simple]
+other = "{{.Target}} リクエストに失敗しました"
+
+[err_host_connect_detail]
+other = "Grok Bot ホストに接続できません: {{.Detail}}"
+
+[err_missing_gateway_url]
+other = "バックエンドが Grok Bot ゲートウェイ URL を返しませんでした。"
+
+[box_invalid_host]
+other = "(無効なホスト)"
+
+[err_stream_frame_too_large]
+other = "バックエンドストリームフレームがサイズ上限を超えています。"
+
+[err_stream_unsupported_flags]
+other = "バックエンドストリームに未対応のフレームフラグが含まれています: 0x{{.Flags}}"
+
+[err_stream_decompress]
+other = "バックエンドストリームフレームの展開に失敗しました: {{.Err}}"
+
+[err_stream_decompress_read]
+other = "展開したバックエンドストリームフレームの読み取りに失敗しました: {{.Err}}"
+
+[err_stream_decompress_verify]
+other = "展開したバックエンドストリームフレームの検証に失敗しました: {{.Err}}"
+
+[err_stream_json_parse]
+other = "バックエンドストリームフレーム内の JSON 解析に失敗しました: {{.Err}}"
+
+[err_missing_backend_params]
+other = "バックエンド接続パラメータが不足しています。"
+
+[err_missing_watch_agent_ids]
+other = "監視対象セッション ID が指定されていません。"
+
+[err_connect_prefix]
+other = "{{.Target}} への接続に失敗しました: "
+
+[err_connect_detail]
+other = "{{.Target}} への接続に失敗しました: {{.Detail}}"
+
+[err_stream_stalled]
+other = "バックエンドイベントストリームが停止しました。再接続しています。"
+
+[err_sse_connect_http]
+other = "/events への接続に失敗しました（HTTP {{.Status}}）: {{.Detail}}"
+
+[err_sse_event_too_large]
+other = "ゲートウェイ SSE イベントがサイズ上限（{{.Limit}} バイト）を超えています。"
+
+[card_desktop_fallback_detail]
+other = "このリクエストは Grok Bot デスクトップアプリで処理する必要があります。"
+
+[turn_failure_default]
+other = "ターンが失敗しました。"
+
+[err_base64_empty]
+other = "空のコンテンツ"
+
+[err_base64_decode]
+other = "Base64 デコードに失敗しました"
+
+[err_no_gateway_or_backend]
+other = "利用可能なゲートウェイまたはバックエンド接続がありません。"
+
+[err_delete_no_gateway]
+other = "{{.Name}} の削除に失敗しました: ローカルレコードを削除するためのサンドボックスゲートウェイに接続できません。"
+
+[err_delete_gateway_refused]
+other = "{{.Name}} の削除に失敗しました: ゲートウェイが削除リクエストを拒否しました。"
+
+[err_delete_failed_err]
+other = "{{.Name}} の削除に失敗しました: {{.Err}}"
+
+[err_delete_still_present]
+other = "{{.Name}} の削除に失敗しました: bot が一覧に残っています。"
+
+[err_secrets_plaintext]
+other = "暗号化されていない認証情報形式の読み取りを拒否しました。"
+
+[err_secrets_invalid_scope]
+other = "認証情報スコープの形式が無効です。"
+
+[err_secrets_missing_decryptor]
+other = "ローカル認証情報の復号処理が利用できません。"
+
+[err_secrets_unsupported_file_key]
+other = "認証情報が未対応のファイルキーに紐づいています。"
+
+[err_secrets_missing_encryptor]
+other = "ローカル認証情報の暗号化処理が利用できません。"
+
+[err_secrets_missing_field]
+other = "暗号化された認証情報フィールドがありません"
+
+[err_secrets_unsupported_version]
+other = "未対応の Grok Bot ローカル認証情報バージョンです。"
+
+[err_secrets_parse_accounts]
+other = "Grok Bot アカウントデータを解析できません。デスクトップアプリで再サインインしてください。"
+
+[err_secrets_not_found]
+other = "Grok Bot のログインデータが見つかりません。先にデスクトップアプリでサインインしてください。"
+
+[err_secrets_read]
+other = "Grok Bot のログインデータを読み取れません: {{.Err}}"
+
+[err_secrets_invalid_format]
+other = "Grok Bot のログインデータ形式が無効です。"
+
+[err_secrets_no_active_account]
+other = "サインイン済みの Grok Bot アカウントがありません。先にデスクトップアプリでサインインしてください。"
+
+[err_secrets_writeback_missing]
+other = "ローカル認証情報ファイルが存在しないため、リフレッシュ済みトークンの書き戻しをスキップします。"
+
+[err_secrets_writeback_read]
+other = "ローカル認証情報ファイルを読み取れないため、リフレッシュ済みトークンの書き戻しをスキップします: {{.Err}}"
+
+[err_secrets_writeback_format]
+other = "ローカル認証情報ファイルの形式が無効なため、リフレッシュ済みトークンの書き戻しをスキップします。"
+
+[err_secrets_writeback_account_removed]
+other = "現在のアカウントがローカル認証情報から削除されたため、リフレッシュ済みトークンの書き戻しをスキップします。"
+
+[err_secrets_writeback_multi_account]
+other = "ローカル認証情報がマルチアカウント形式に切り替わったため、リフレッシュ済みトークンの書き戻しをスキップします。"
+
+[err_secrets_missing_path]
+other = "ローカル認証情報ファイルのパスがありません。"
+
+[err_session_missing]
+other = "ログインセッションがありません。"
+
+[err_session_expired]
+other = "セッションの有効期限が切れました。Grok Bot デスクトップアプリを開いて再サインインしてください。"
+
+[err_session_dpop]
+other = "リフレッシュトークンはデスクトップ版 DPoP で保護されており期限切れです。Grok Bot デスクトップアプリを開いてセッションを更新してください。"
+
+[err_session_no_refresh_token]
+other = "セッションにリフレッシュトークンがありません。Grok Bot デスクトップアプリを開いて再サインインしてください。"
+
+[err_refresh_request_prefix]
+other = "トークンリフレッシュのリクエストに失敗しました: "
+
+[err_refresh_read_prefix]
+other = "トークンリフレッシュのレスポンス読み取りに失敗しました: "
+
+[err_refresh_http_failed]
+other = "セッションが期限切れで、トークンのリフレッシュにも失敗しました（HTTP {{.Status}}）。Grok Bot デスクトップアプリを開いて再サインインしてください。"
+
+[err_refresh_invalid_response]
+other = "トークンリフレッシュから解析不能なレスポンスが返されました。Grok Bot デスクトップアプリを開いて再サインインしてください。"
+
+[err_refresh_revoked]
+other = "セッションがサーバーにより失効されました。Grok Bot デスクトップアプリを開いて再サインインしてください。"
+
+[err_refresh_missing_access]
+other = "トークンリフレッシュのレスポンスに新しいアクセストークンが含まれていません。Grok Bot デスクトップアプリを開いて再サインインしてください。"
+
+[platform_macos_keychain]
+other = "macOS キーチェーン"
+
+[err_platform_unsupported_appdata]
+other = "このプラットフォームでは Grok Bot データディレクトリの自動検出に対応していません。設定で app_data_dir を指定してください。"
+
+[err_platform_unsupported_secrets]
+other = "このプラットフォームでは暗号化された Grok Bot ローカル認証情報の読み取りに対応していません。"
+
+[err_platform_dpapi_empty_key]
+other = "Grok Bot のローカル暗号化キーが空です。"
+
+[err_platform_dpapi_unprotect]
+other = "現在の Windows ユーザーは DPAPI で Grok Bot のローカルキーを復号できません。Grok Bot へのサインインに使用したのと同じ Windows アカウントで実行してください。"
+
+[err_platform_key_length]
+other = "Grok Bot のローカルキー長が不正です。"
+
+[err_platform_windows_appdata]
+other = "Grok Bot データディレクトリを特定できません: APPDATA もユーザーホームディレクトリも設定されていません。"
+
+[err_platform_darwin_appdata]
+other = "Grok Bot データディレクトリを特定できません: ユーザーのホームディレクトリが不明です。"
+
+[err_platform_linux_appdata]
+other = "Grok Bot データディレクトリを特定できません: XDG_CONFIG_HOME もユーザーホームディレクトリも設定されていません。"
+
+[err_platform_missing_dpapi]
+other = "Windows DPAPI の復号関数がありません。"
+
+[err_platform_read_local_state]
+other = "Grok Bot の Local State を読み取れません: {{.Err}}"
+
+[err_platform_missing_encrypted_key]
+other = "Grok Bot の Local State に暗号化キーがありません。"
+
+[err_platform_bad_key_base64]
+other = "Grok Bot の暗号化キーの Base64 形式が無効です。"
+
+[err_platform_unsupported_key_format]
+other = "未対応の Grok Bot キー暗号化形式です（DPAPI が期待されます）。"
+
+[err_platform_cred_base64]
+other = "認証情報の Base64 デコードに失敗しました。"
+
+[err_platform_cred_v10]
+other = "認証情報が想定される v10 暗号化形式と一致しません。"
+
+[err_platform_cred_gcm]
+other = "AES-256-GCM による認証情報の復号に失敗しました。"
+
+[err_platform_missing_keyring_reader]
+other = "システムキーリングの読み取り機能が利用できません。"
+
+[err_platform_keyring_empty]
+other = "システムキーリングが空のパスワードを返しました。"
+
+[err_platform_cred_format]
+other = "認証情報が想定される暗号化形式と一致しません。"
+
+[err_platform_cred_length]
+other = "認証情報の暗号文の長さが無効です。"
+
+[err_platform_cred_cbc_utf8]
+other = "AES-128-CBC で復号された認証情報の出力が無効です。"
+
+[err_platform_cred_cbc]
+other = "AES-128-CBC による認証情報の復号に失敗しました。"
+
+[err_platform_keyring_timeout]
+other = "{{.Source}} からの Grok Bot 暗号化パスワードの読み取りがタイムアウトしました。"
+
+[err_platform_keyring_missing_tool]
+other = "{{.Tool}} が見つからないため、{{.Source}} から Grok Bot 暗号化パスワードを読み取れません。"
+
+[err_platform_keyring_read]
+other = "{{.Source}} から Grok Bot 暗号化パスワードを読み取れません。Grok Bot にサインイン済みで、キーリングがロック解除されていることを確認してください。"
+
+[err_platform_keyring_not_found]
+other = "{{.Source}} に Grok Bot 暗号化パスワードが見つかりません。"
+
+[asar_meeting_join_consent_notice]
+other = "Bot を会議に追加する前に、必ず参加者に確認しましょう。参加者には、Bot が文字起こしをしていることが表示されます。"
+
+[asar_card_title_meeting]
+other = "まずは参加者に確認しましょう"
+
+[asar_approval_sensitive_action]
+other = "機密性の高いアクション"
+
+[asar_mcp_desc_with_server]
+other = "{{.ServerDisplayName}}を使用して{{.Description}}"
+
+[asar_mcp_server_tool_dest]
+other = "{{.DestinationHint}}に{{.ServerDisplayName}}のツール{{.ToolName}}を使用"
+
+[asar_mcp_server_tool]
+other = "{{.ServerDisplayName}}のツール{{.ToolName}}を使用"
+
+[asar_mcp_tool_dest]
+other = "{{.DestinationHint}}に接続済みサービスのツール{{.ToolName}}を使用"
+
+[asar_mcp_tool]
+other = "接続済みサービスのツール{{.ToolName}}を使用"
+
+[asar_mcp_server]
+other = "{{.ServerDisplayName}}を使用"
+
+[asar_mcp_default]
+other = "接続済みサービスを使用"
+
+[asar_shell_host_desc_wd]
+other = "ローカルコンピューターの{{.WorkingDirectory}}から{{.Description}}"
+
+[asar_shell_host_desc]
+other = "ローカルコンピューター上の{{.Description}}"
+
+[asar_shell_host_wd]
+other = "ローカルコンピューターの{{.WorkingDirectory}}からコマンドを実行"
+
+[asar_shell_host]
+other = "ローカルコンピューターでコマンドを実行"
+
+[asar_shell_box_desc_wd]
+other = "Grok Botのコンピューターの{{.WorkingDirectory}}から{{.Description}}"
+
+[asar_shell_box_desc]
+other = "Grok Botのコンピューター上の{{.Description}}"
+
+[asar_shell_box_wd]
+other = "Grok Botのコンピューターの{{.WorkingDirectory}}からコマンドを実行"
+
+[asar_shell_box]
+other = "Grok Botのコンピューターでコマンドを実行"
+
+[asar_phone_call]
+other = "{{.Destination}} に電話をかける"
+
+[asar_phone_call_context]
+other = "通話とコンテキストを共有"
+
+[asar_meeting_schedule]
+other = "{{.Meeting}}をスケジュール"
+
+[asar_meeting_join]
+other = "{{.Meeting}}に参加"
+
+[asar_meeting_instruction]
+other = "会議 {{.Meeting}} の指示を保存：「{{.Instruction}}」"
+
+[asar_approval_needed]
+other = "承認が必要：{{.Resolved}}"
+
+[asar_approval_claim_email]
+other = "{{.Address}} を取得するには承認が必要です"
+
+[asar_card_cookie_origin]
+other = "Botが既存のログインの使用をリクエストしています"
+
+[asar_card_connector_grant]
+other = "このターンで{{.Connector}}を許可"
+
+[asar_card_virtual_card]
+other = "{{.MerchantName}}用のカードを承認"
+
+[asar_card_publish_proposal]
+other = "{{.Slug}}を公開しますか？"
+
+[asar_card_x_money]
+other = "X アプリで承認してください"
+
+[asar_card_wallet_shop]
+other = "Shop で承認"
+
+[asar_card_credential_request_default]
+other = "1Passwordアクセスリクエスト"

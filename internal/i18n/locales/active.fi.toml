@@ -1,0 +1,976 @@
+[list_separator]
+other = ", "
+
+[help_usage]
+other = '''grokbot — komentoriviasiakas, joka käyttää paikallista Grok Bot -työpöytäistuntoa
+
+Käyttö
+  grokbot whoami
+  grokbot config [init [--force] | path]
+  grokbot box
+  grokbot agents
+  grokbot create <nimi> [kuvaus]
+  grokbot delete --agent <nimi-tai-id>
+  grokbot send [--agent <nimi-tai-id>] [--from <lähettäjä-bot> [--to <vastaanottaja-bot>]] [--attach <tiedostopolku>]... [--reply-to <tietue-id> [--quote <lainaus>]] [--wait] [--timeout <sekuntia>] [<viesti>]
+  grokbot agent-send --from <lähettäjä-bot> --to <vastaanottaja-bot> [--reply-to <tietue-id>] [--wait] [--timeout <sekuntia>] <viesti>
+  grokbot wait [--agent <nimi-tai-id>] [--nonce <nonce>] [--timeout <sekuntia>]
+  grokbot tail [--agent <nimi-tai-id>] [--limit <määrä>]
+  grokbot stop [--agent <nimi-tai-id>]
+  grokbot pending [--agent <nimi-tai-id>]
+  grokbot reply [--agent <nimi-tai-id>] [--entry <tietue-id>] [--wait] [--timeout <sekuntia>] <vaihtoehto-tai-teksti>
+  grokbot allow [--agent <nimi-tai-id>] [--entry <tietue-id>] [--always] [--wait] [--timeout <sekuntia>]
+  grokbot deny [--agent <nimi-tai-id>] [--entry <tietue-id>] [--wait] [--timeout <sekuntia>]
+  grokbot health
+  grokbot call [--backend] <komento> [--body <JSON>] [--unsafe]
+
+Yleiset valitsimet
+  --config <polku>    TOML-asetustiedoston polku (oletus ~/.grokbot/config.toml tai GROKBOT_CONFIG)
+  --proxy <proxy>     Ohita välityspalvelin tälle komennolle (http://127.0.0.1:10808, socks5://127.0.0.1:10808, direct, system, env, auto)
+  --lang <kieli>      Aseta näyttökieli (esim. en, zh-CN, ja, auto; myös GROKBOT_LANG tai config.toml)
+  --debug             Kirjoita vianetsintälokit stderr-virtaan (myös GROKBOT_DEBUG; tuottaa JSONL-muotoa lipulla --json tai GROKBOT_LOG_FORMAT=json)
+  --log-level <taso>  Aseta lokitaso (silent, warn, debug; myös GROKBOT_LOG_LEVEL tai config.toml)
+  --json              Tulosta JSON-muodossa
+
+Huomautukset
+  Tunnistetiedot luetaan paikallisesta kirjautuneesta Grok Bot -sovelluksesta; pääsytokeneita ei koskaan tulosteta.
+  agents ja create hyväksyvät aliakset list ja new.
+  Merkitsemällä * osoitettu istunto on työpöytäsovelluksessa viimeksi valittu bot; määritä kohde-bot valitsimella --agent (tai -a).
+  --wait odottaa nykyisen vuoron päättymistä (oletus --timeout 180s); jos odottavia valintoja tai hyväksyntäkortteja ilmenee, komento palaa etuajassa ja listaa ne.
+  allow hyväksyy oletuksena vain tämän toiminnon; anna --always salliaksesi vastaavat toiminnot pysyvästi; deny hylkää tämän toiminnon.
+'''
+
+[template_config]
+other = '''# Grok Bot CLI -asetustiedosto
+# Oletuspolku: ~/.grokbot/config.toml
+# Voidaan määrittää myös valitsimella --config <polku> tai ympäristömuuttujalla GROKBOT_CONFIG
+
+# Grok Bot -työpöytäsovelluksen datahakemisto (jätä tyhjäksi käyttöjärjestelmän oletusta varten: Windows %APPDATA%\Grok Bot, macOS ~/Library/Application Support/Grok Bot, Linux $XDG_CONFIG_HOME/Grok Bot tai ~/.config/Grok Bot)
+app_data_dir = ""
+
+# Backendin Connect RPC -päätepisteen URL
+backend_url = "https://api2.cursor.sh"
+
+# Näyttökieli: jätä tyhjäksi tai aseta arvoon "auto" seurataksesi käyttöjärjestelmän kieltä (palaa arvoon "en", jos kieltä ei tueta)
+# Voidaan ohittaa myös valitsimella --lang <kieli> tai ympäristömuuttujalla GROKBOT_LANG
+lang = ""
+
+# Lokitaso: tyhjä käyttää arvoa "warn" release-käännöksissä ja "debug" debug-käännöksissä
+# Arvot: "silent" (ei lokeja), "warn" (varamenettelyt, puuttuva sisältö, takaisinkirjoitusvirheet ja wait-aikakatkaisut/virheet), "debug" (pyyntöjen ja virtojen tiedot)
+# Voidaan ohittaa myös valitsimilla --debug, --log-level <taso> tai GROKBOT_DEBUG / GROKBOT_LOG_LEVEL (aseta muoto muuttujalla GROKBOT_LOG_FORMAT=text|json)
+log_level = ""
+
+[proxy]
+# Välityspalvelintila:
+#   "auto"   - Käytä alla olevaa url-arvoa, jos asetettu; tarkista muuten HTTPS_PROXY / ALL_PROXY / HTTP_PROXY, Windowsin järjestelmävälityspalvelin ja yleiset paikalliset välityspalvelinportit (oletus)
+#   "fixed"  - Käytä aina alla olevaa url-arvoa (tai erillisiä backend / gateway -ohituksia)
+#   "system" - Lue vain Windowsin järjestelmävälityspalvelin (HKCU Internet Settings)
+#   "env"    - Käytä vain ympäristömuuttujia HTTPS_PROXY / ALL_PROXY / HTTP_PROXY / NO_PROXY
+#   "direct" - Yhdistä suoraan ilman välityspalvelinta
+mode = "auto"
+
+# Yleinen välityspalvelimen URL; tukee muotoja http://, https://, socks5://, socks5h://
+# Esimerkki: "http://127.0.0.1:10808" tai "socks5://127.0.0.1:10808"
+url = ""
+
+# Valinnainen: määritä erilliset välityspalvelimet backendille ja gatewaylle (ohittaa arvot mode ja url)
+# Hyväksyy välityspalvelimen URL:n tai arvot "direct" / "system" / "env"; jätä tyhjäksi käyttääksesi yllä olevia yleisasetuksia
+# backend kohdistuu osoitteeseen api2.cursor.sh; gateway kohdistuu EnsureSandBoxin palauttamaan sandbox-gatewayhin
+backend = ""
+gateway = ""
+
+# Pilkulla tai puolipisteellä erotettu ohitusluettelo (verkkotunnukset, .pääte, IP-osoitteet, CIDR-alueet, 127.*, <local>)
+no_proxy = "localhost,127.0.0.1,::1"
+'''
+
+[err_invalid_locale]
+other = "kieltä {{.Value}} ei tueta (odotettiin \"auto\" tai jokin seuraavista: {{.Supported}})"
+
+[err_invalid_locale_source]
+other = "virheellinen kieli kohteelle {{.Target}}: {{.Value}} (odotettiin \"auto\" tai jokin seuraavista: {{.Supported}})"
+
+[err_wait_session_uninitialized]
+other = "odotusistuntoa ei ole alustettu."
+
+[turn_timeout_notice]
+other = "Odotus aikakatkaistiin (etätehtävä on yhä käynnissä eikä sitä keskeytetty); tähän mennessä vastaanotettu tuloste:"
+
+[turn_timeout_hint_nonce]
+other = "Jatka tulosten hakemista myöhemmin komennolla grokbot wait --nonce {{.Nonce}}."
+
+[turn_timeout_hint_no_nonce]
+other = "Tarkista uusin tila ja tulokset myöhemmin komennolla grokbot wait, grokbot pending tai grokbot tail."
+
+[turn_needs_you_notice]
+other = "Nykyinen vuoro keskeytetty; odottaa käyttäjän toimia:"
+
+[turn_failure_notice]
+other = "Nykyinen vuoro epäonnistui: {{.Summary}}"
+
+[cmd_config_init_done]
+other = "Kirjoitettiin oletusasetustiedosto: {{.Path}}"
+
+[config_state_uncreated]
+other = "ei luotu (käyttää oletuksia; luo komennolla grokbot config init)"
+
+[config_state_loaded]
+other = "ladattu"
+
+[config_line_config]
+other = "Asetukset      {{.Path}} ({{.State}})"
+
+[config_line_data]
+other = "Tiedot         {{.AppDataDir}}"
+
+[config_line_backend]
+other = "Backend        {{.BackendURL}}"
+
+[config_line_language]
+other = "Kieli          {{.Locale}}  [{{.Source}}]"
+
+[config_line_log]
+other = "Loki           {{.Level}}  [{{.Source}}]"
+
+[config_line_proxy_mode]
+other = "Proxy-tila     {{.Mode}}"
+
+[config_line_proxy_backend]
+other = "Backend-proxy  {{.Proxy}}  [{{.Source}}]"
+
+[config_line_proxy_gateway]
+other = "Gateway-proxy  {{.Proxy}}  [{{.Source}}]"
+
+[unknown]
+other = "tuntematon"
+
+[whoami_no_email]
+other = "(ei sähköpostia)"
+
+[whoami_line_account]
+other = "Tili      {{.Email}}"
+
+[whoami_line_team]
+other = "Tiimi     {{.TeamID}}"
+
+[whoami_line_expires]
+other = "Vanhenee  {{.Expires}}"
+
+[usage_create]
+other = "käyttö: grokbot create <nimi> [kuvaus]"
+
+[cmd_create_done]
+other = "Luotu {{.Name}}  {{.ID}}"
+
+[box_token_missing]
+other = "puuttuu"
+
+[box_token_ready]
+other = "olemassa"
+
+[box_line_host]
+other = "Isäntä    {{.Host}}"
+
+[box_line_state]
+other = "Tila      {{.State}}"
+
+[box_line_cluster]
+other = "Klusteri  {{.Cluster}}"
+
+[box_line_token]
+other = "Token     {{.Token}}"
+
+[health_ok]
+other = "Gateway kunnossa"
+
+[health_unhealthy]
+other = "Gateway ei vastaa normaalisti"
+
+[err_agent_send_missing_from]
+other = "lähettäjä-bot on määritettävä valitsimella --from <lähettäjä-bot>."
+
+[err_agent_send_missing_to]
+other = "vastaanottaja-bot on määritettävä valitsimella --to tai --agent."
+
+[err_agent_send_no_attach]
+other = "liitteitä ei tueta bot-kohteiden välisissä viesteissä; poista --attach."
+
+[err_agent_send_no_quote]
+other = "--quote ei ole tuettu bot-kohteiden välisissä viesteissä."
+
+[err_missing_message_text]
+other = "anna lähetettävä viesti."
+
+[err_agent_send_refused]
+other = "backend hylkäsi bot-viestin toimituksen: {{.Code}}"
+
+[cmd_agent_send_done]
+other = "Lähetetty lähettäjältä {{.From}} kohteelle {{.To}} ({{.Code}})"
+
+[err_delete_missing_target]
+other = "delete vaatii kohteen: grokbot delete --agent <nimi-tai-id>"
+
+[cmd_delete_done]
+other = "Poistettu {{.Name}}"
+
+[cmd_stop_done]
+other = "Pysäytetty {{.Name}}"
+
+[cmd_stop_not_running]
+other = "{{.Name}} ei ole käynnissä"
+
+[err_widget_invalid_option]
+other = "virheellinen valinta; käytettävissä olevat arvot: {{.Options}}"
+
+[usage_reply]
+other = "käyttö: grokbot reply <vaihtoehto-tai-teksti>"
+
+[err_reply_submit_failed]
+other = "lähetys epäonnistui: {{.Reason}}"
+
+[err_reply_not_accepted]
+other = "lähetys epäonnistui: palvelin ei hyväksynyt vastausta."
+
+[cmd_reply_done]
+other = "Vastattu: {{.Value}}"
+
+[err_card_desktop_only]
+other = "tämä hyväksyntäpyyntö on käsiteltävä Grok Bot -työpöytäsovelluksessa."
+
+[err_card_missing_request_id]
+other = "tästä pyynnöstä puuttuu requestId, eikä sitä voida lähettää."
+
+[err_approval_refused]
+other = "palvelin hylkäsi hyväksyntäpyynnön: {{.Reason}}"
+
+[err_approval_not_accepted]
+other = "palvelin ei hyväksynyt hyväksyntäpyyntöä."
+
+[cmd_allow_done]
+other = "Sallittu {{.EntryID}} ({{.Resolution}})"
+
+[cmd_deny_done]
+other = "Hylätty {{.EntryID}} ({{.Resolution}})"
+
+[err_attach_empty_path]
+other = "anna kelvollinen tiedostopolku valitsimelle --attach."
+
+[err_send_empty]
+other = "anna viestin teksti tai määritä liite valitsimella --attach."
+
+[err_quote_requires_reply_to]
+other = "--quote vaatii valitsimen --reply-to käytön."
+
+[err_send_failed_reason]
+other = "viestin lähetys epäonnistui: {{.Reason}}"
+
+[err_send_failed]
+other = "viestin lähetys epäonnistui."
+
+[err_send_unknown_delivery]
+other = "backend palautti tuntemattoman toimitustilan: {{.Delivery}}"
+
+[err_send_rejected_code]
+other = "palvelin hylkäsi viestin: {{.Code}}"
+
+[err_send_rejected]
+other = "palvelin hylkäsi viestin."
+
+[err_send_unconfirmed]
+other = "palvelin ei vahvistanut viestin toimitusta."
+
+[cmd_send_done]
+other = "Lähetetty kohteelle {{.Name}}"
+
+[usage_call_backend]
+other = "käyttö: grokbot call --backend <menetelmä> [--body <JSON>] [--unsafe]"
+
+[usage_call]
+other = "käyttö: grokbot call [--backend] <komento> [--body <JSON>] [--unsafe]"
+
+[err_call_unsafe_backend]
+other = "backend-menetelmä {{.Name}} muuttaa palvelimen tilaa tai lukee arkaluonteisia tunnistetietoja; suorita antamalla --unsafe."
+
+[err_call_unsafe_gateway]
+other = "komento {{.Name}} muuttaa isännän tilaa tai tunnistetietoja; suorita antamalla --unsafe."
+
+[err_body_invalid_json]
+other = "--body ei ole kelvollista JSON-muotoa."
+
+[err_body_must_be_object]
+other = "valitsimen --body tulee olla JSON-objekti --backend-kutsuissa."
+
+[err_flag_empty]
+other = "{{.Flag}} ei voi olla tyhjä."
+
+[err_canceled]
+other = "toiminto peruutettu."
+
+[err_timeout_out_of_range]
+other = "--timeout on sallitun alueen ulkopuolella."
+
+[err_unknown_command]
+other = "tuntematon komento: {{.Command}}. Katso käyttöohje komennolla grokbot help."
+
+[err_flag_invalid_bool]
+other = "virheellinen arvo valitsimelle {{.Flag}}: {{.Value}} (odotettiin: true, false)."
+
+[err_flag_unknown]
+other = "tuntematon valitsin: {{.Flag}}."
+
+[err_flag_missing_value]
+other = "valitsin {{.Flag}} vaatii arvon."
+
+[err_flag_positive_int]
+other = "--{{.Flag}} täytyy olla positiivinen kokonaisluku."
+
+[err_flag_positive_float]
+other = "--{{.Flag}} täytyy olla positiivinen luku."
+
+[err_home_dir_unknown]
+other = "käyttäjän kotihakemistoa ei voida määrittää; anna asetustiedoston polku valitsimella --config."
+
+[err_config_read]
+other = "asetustiedostoa {{.Path}} ei voida lukea: {{.Err}}"
+
+[err_config_parse]
+other = "asetustiedoston {{.Path}} jäsentäminen epäonnistui: {{.Err}}"
+
+[err_config_unknown_keys]
+other = "asetustiedosto {{.Path}} sisältää tuntemattomia avaimia: {{.Keys}}"
+
+[err_config_lang]
+other = "lang: {{.Err}}"
+
+[err_config_log_level]
+other = "log_level: {{.Err}}"
+
+[err_proxy_flag_invalid]
+other = "virheellinen --proxy-arvo: {{.Err}}"
+
+[err_proxy_mode_invalid]
+other = "virheellinen proxy.mode: {{.Value}} (odotettiin: auto, fixed, system, env, direct)"
+
+[err_proxy_url_invalid]
+other = "virheellinen proxy.url: {{.Err}}"
+
+[err_proxy_fixed_requires_url]
+other = "proxy.mode \"fixed\" vaatii arvon proxy.url (tai proxy.backend / proxy.gateway)."
+
+[err_proxy_target_invalid]
+other = "virheellinen {{.Field}}: {{.Err}}"
+
+[err_config_exists]
+other = "asetustiedosto on jo olemassa: {{.Path}} (korvaa valitsimella --force)"
+
+[err_config_mkdir]
+other = "asetushakemiston luonti epäonnistui: {{.Err}}"
+
+[err_config_write]
+other = "asetustiedoston kirjoitus epäonnistui: {{.Err}}"
+
+[err_log_level_invalid]
+other = "virheellinen lokitaso {{.Value}} (odotettiin: silent, warn, debug)"
+
+[err_env_debug_invalid]
+other = "virheellinen GROKBOT_DEBUG-arvo: {{.Value}} (odotettiin: 0, 1, true, false, json)"
+
+[err_env_log_level]
+other = "virheellinen GROKBOT_LOG_LEVEL: {{.Err}}"
+
+[err_flag_log_level]
+other = "virheellinen --log-level: {{.Err}}"
+
+[err_env_log_format_invalid]
+other = "virheellinen GROKBOT_LOG_FORMAT-arvo: {{.Value}} (odotettiin: text, json)"
+
+[err_proxy_empty]
+other = "välityspalvelimen URL on tyhjä"
+
+[err_proxy_invalid_format]
+other = "virheellinen välityspalvelimen URL-muoto"
+
+[err_proxy_unsupported_scheme]
+other = "tukematon välityspalvelimen protokolla {{.Scheme}} (tuetut: http, https, socks5, socks5h)"
+
+[err_proxy_missing_host]
+other = "välityspalvelimen URL:sta puuttuu isäntänimi"
+
+[err_proxy_env_invalid]
+other = "virheellinen välityspalvelimen URL ympäristömuuttujassa {{.Var}}: {{.Err}}"
+
+[err_proxy_windows_invalid]
+other = "virheellinen Windowsin järjestelmävälityspalvelimen URL: {{.Err}}"
+
+[err_no_agents_available]
+other = "ei käytettävissä olevia bot-istuntoja; luo uusi komennolla grokbot create tai Grok Bot -työpöytäsovelluksessa."
+
+[err_multiple_agents_no_default]
+other = "käytettävissä on useita bot-istuntoja eikä mitään ole valittu työpöytäsovelluksessa; määritä kohde valitsimella --agent <nimi-tai-id>."
+
+[err_ambiguous_agent_id]
+other = "useampi bot täsmää hakuun {{.Query}}; määritä kohde tunnuksella ID."
+
+[err_ambiguous_agent_exact_or_id]
+other = "useampi bot täsmää hakuun {{.Query}}; anna koko nimi tai ID."
+
+[err_agent_not_found]
+other = "hakuun {{.Query}} sopivaa bot-istuntoa ei löytynyt. Listaa käytettävissä olevat komennolla grokbot agents."
+
+[agent_state_running]
+other = "käynnissä"
+
+[agent_state_pending]
+other = "odottaa"
+
+[agent_state_idle]
+other = "jouten"
+
+[agent_badge_group]
+other = "[ryhmä] "
+
+[agents_empty]
+other = "Ei käytettävissä olevia istuntoja."
+
+[agent_unnamed]
+other = "(nimetön)"
+
+[agent_list_row]
+other = "{{.Mark}} {{.Badge}}{{.Name}}\t{{.State}}\tlukematta {{.Unread}}\t{{.ID}}"
+
+[card_title_widget]
+other = "Valitse vaihtoehto"
+
+[card_title_local_tool]
+other = "Paikallisen työkalun lupa"
+
+[card_title_auto_review]
+other = "Hyväksyntä vaaditaan"
+
+[card_title_desktop]
+other = "Työpöytähyväksyntä"
+
+[card_heading_with_author]
+other = "{{.Index}}. {{.Title}} ({{.Author}})  {{.EntryID}}"
+
+[cards_none]
+other = "Ei odottavia pyyntöjä."
+
+[err_cards_none]
+other = "ei odottavia pyyntöjä."
+
+[err_card_not_found]
+other = "tietuetta {{.EntryID}} ei löytynyt."
+
+[err_cards_multiple]
+other = "useita odottavia pyyntöjä on olemassa; listaa ne komennolla grokbot pending ja määritä --entry <id>."
+
+[speaker_bot_pair]
+other = "bot {{.From}} -> {{.To}}"
+
+[speaker_from_bot]
+other = "lähettäjä bot {{.From}}"
+
+[speaker_to_bot]
+other = "vastaanottaja bot {{.To}}"
+
+[speaker_user]
+other = "Käyttäjä"
+
+[attachment_unnamed_file]
+other = "nimetön tiedosto"
+
+[attachment_line]
+other = "[liite] {{.Name}}{{.Dim}}"
+
+[attachment_line_path]
+other = "[liite] {{.Name}}{{.Dim}}  {{.Path}}"
+
+[attachment_alt_line]
+other = "Alt: {{.Alt}}"
+
+[attachment_unnamed_user]
+other = "nimetön liite"
+
+[speaker_notice]
+other = "Järjestelmäilmoitus"
+
+[visualization_title]
+other = "[kaavio] {{.Title}}"
+
+[visualization_empty]
+other = "[kaavio]"
+
+[widget_replied]
+other = "Vastattu: {{.Answer}}"
+
+[tail_empty]
+other = "(ei näytettäviä viestejä)"
+
+[turn_no_new_text]
+other = "(ei uusia tekstivastauksia tässä vuorossa)"
+
+[err_use_box_too_many_uploads]
+other = "liian monta samanaikaista lähetystä; yritä myöhemmin uudelleen"
+
+[err_use_box_team_unavailable]
+other = "tiimiympäristö ei ole käytettävissä"
+
+[err_use_box_computer_unreachable]
+other = "isäntään ei saada yhteyttä"
+
+[err_use_box_server_write_failed]
+other = "palvelin ei pystynyt kirjoittamaan liitettä"
+
+[err_attach_refusal_too_large]
+other = "tiedostokoko ylittää rajan"
+
+[err_attach_refusal_agent_full]
+other = "liitteiden tallennustila on täynnä tälle istunnolle"
+
+[err_attach_refusal_expired]
+other = "lähetysistunto on vanhentunut"
+
+[err_attach_refusal_incomplete]
+other = "lähetyksen osat ovat puutteellisia"
+
+[err_attach_refusal_size_mismatch]
+other = "lähetetty koko ei vastaa ilmoitettua kokoa"
+
+[err_attach_refusal_not_an_image]
+other = "tiedosto ei ole kelvollinen kuva"
+
+[err_attach_refusal_target_changed]
+other = "kohdeistunto on muuttunut"
+
+[err_attach_refusal_unsupported_type]
+other = "tukematon tiedostotyyppi"
+
+[err_error_code]
+other = "virhekoodi {{.Code}}"
+
+[err_attach_missing_put_url]
+other = "objektivaraston lähetys-URL puuttuu."
+
+[err_attach_chunks_no_path]
+other = "backendin osittainen lähetys ei palauttanut liitteen polkua."
+
+[err_attach_presign_single]
+other = "liitteen {{.File}} lähetys-URL:n haku epäonnistui: {{.Err}}"
+
+[err_attach_put_failed]
+other = "liitteen {{.File}} lähetys objektivarastoon epäonnistui: {{.Err}}"
+
+[err_attach_presign_parts]
+other = "moniosaisen lähetyksen URL-osoitteiden haku liitteelle {{.File}} epäonnistui: {{.Err}}"
+
+[err_attach_refused]
+other = "backend hylkäsi liitteen {{.File}} lähetyksen: {{.Reason}}"
+
+[err_attach_missing_part_url]
+other = "backend ei palauttanut lähetys-URL:ää liitteen {{.File}} osalle {{.Part}}."
+
+[err_attach_put_part_failed]
+other = "liitteen {{.File}} osan {{.Part}} lähetys objektivarastoon epäonnistui: {{.Err}}"
+
+[err_attach_stat]
+other = "liitetiedoston {{.Path}} tietoja ei voi lukea: {{.Err}}"
+
+[err_attach_is_dir]
+other = "liitteen polku ei voi olla hakemisto: {{.Path}}"
+
+[err_attach_too_large]
+other = "liitetiedosto {{.Path}} ylittää 256 MiB:n kokorajan."
+
+[err_attach_invalid_name]
+other = "virheellinen liitetiedoston nimi: {{.Path}}"
+
+[err_attach_read]
+other = "liitetiedoston {{.Path}} lukeminen epäonnistui: {{.Err}}"
+
+[err_attach_begin]
+other = "liitteen {{.File}} lähetyksen aloitus epäonnistui: {{.Err}}"
+
+[err_request_refused]
+other = "pyyntö hylättiin"
+
+[err_attach_chunk_failed]
+other = "liitteen {{.File}} lähetys epäonnistui: {{.Err}}"
+
+[err_attach_unsupported_mode]
+other = "backend palautti tukemattoman liitteen lähetystavan: {{.Mode}}"
+
+[err_attach_403_fallback]
+other = "liitteen {{.File}} lähetys objektivarastoon palautti HTTP 403, ja varamenettely osittaisella backend-lähetyksellä epäonnistui: {{.Err}}"
+
+[err_attach_complete]
+other = "liitteen {{.File}} lähetyksen viimeistely epäonnistui: {{.Err}}"
+
+[err_attach_save_refused]
+other = "backend hylkäsi liitteen {{.File}} tallennuksen: {{.Reason}}"
+
+[err_attach_missing_alias]
+other = "backend ei palauttanut tallennuspolkua liitteelle {{.File}}."
+
+[err_response_too_large]
+one = "vastauksen runko ylittää kokorajan ({{.Limit}} tavu)."
+other = "vastauksen runko ylittää kokorajan ({{.Limit}} tavua)."
+
+[err_server_refused]
+other = "palvelin hylkäsi pyynnön"
+
+[err_colon_prefix]
+other = "{{.Prefix}}: "
+
+[err_request_failed_prefix]
+other = "pyyntö kohteelle {{.Target}} epäonnistui: "
+
+[err_prefix_read_response]
+other = "{{.Prefix}}: vastauksen lukeminen epäonnistui: "
+
+[err_read_response_prefix]
+other = "{{.Target}} epäonnistui vastauksen lukemisessa: "
+
+[err_connect_host_prefix]
+other = "Grok Bot -isäntään ei saada yhteyttä"
+
+[err_target_failed_detail]
+other = "{{.Target}} epäonnistui: {{.Detail}}"
+
+[err_request_failed_simple]
+other = "pyyntö kohteelle {{.Target}} epäonnistui"
+
+[err_host_connect_detail]
+other = "Grok Bot -isäntään ei saada yhteyttä: {{.Detail}}"
+
+[err_missing_gateway_url]
+other = "backend ei palauttanut Grok Bot -gatewayn URL-osoitetta."
+
+[box_invalid_host]
+other = "(virheellinen isäntä)"
+
+[err_stream_frame_too_large]
+other = "backend-virran kehys ylittää kokorajan."
+
+[err_stream_unsupported_flags]
+other = "backend-virta sisältää tukemattomia kehyslippuja: 0x{{.Flags}}"
+
+[err_stream_decompress]
+other = "backend-virran kehyksen purku epäonnistui: {{.Err}}"
+
+[err_stream_decompress_read]
+other = "puretun backend-virran kehyksen lukeminen epäonnistui: {{.Err}}"
+
+[err_stream_decompress_verify]
+other = "puretun backend-virran kehyksen tarkistus epäonnistui: {{.Err}}"
+
+[err_stream_json_parse]
+other = "JSON-jäsennys backend-virran kehyksessä epäonnistui: {{.Err}}"
+
+[err_missing_backend_params]
+other = "backendin yhteysparametrit puuttuvat."
+
+[err_missing_watch_agent_ids]
+other = "seurattavien kohdeistuntojen ID-tunnukset puuttuvat."
+
+[err_connect_prefix]
+other = "yhteys kohteeseen {{.Target}} epäonnistui: "
+
+[err_connect_detail]
+other = "yhteys kohteeseen {{.Target}} epäonnistui: {{.Detail}}"
+
+[err_stream_stalled]
+other = "backendin tapahtumavirta pysähtyi; yhdistetään uudelleen."
+
+[err_sse_connect_http]
+other = "yhteys polkuun /events epäonnistui (HTTP {{.Status}}): {{.Detail}}"
+
+[err_sse_event_too_large]
+one = "gatewayn SSE-tapahtuma ylittää kokorajan ({{.Limit}} tavu)."
+other = "gatewayn SSE-tapahtuma ylittää kokorajan ({{.Limit}} tavua)."
+
+[card_desktop_fallback_detail]
+other = "Tämä pyyntö on käsiteltävä Grok Bot -työpöytäsovelluksessa."
+
+[turn_failure_default]
+other = "Vuoro epäonnistui."
+
+[err_base64_empty]
+other = "tyhjä sisältö"
+
+[err_base64_decode]
+other = "Base64-purku epäonnistui"
+
+[err_no_gateway_or_backend]
+other = "käytettävissä ei ole gateway- tai backend-yhteyttä."
+
+[err_delete_no_gateway]
+other = "kohteen {{.Name}} poisto epäonnistui: sandbox-gatewayhin ei saada yhteyttä paikallisen tietueen poistamiseksi."
+
+[err_delete_gateway_refused]
+other = "kohteen {{.Name}} poisto epäonnistui: gateway hylkäsi poistopyynnön."
+
+[err_delete_failed_err]
+other = "kohteen {{.Name}} poisto epäonnistui: {{.Err}}"
+
+[err_delete_still_present]
+other = "kohteen {{.Name}} poisto epäonnistui: bot on yhä luettelossa."
+
+[err_secrets_plaintext]
+other = "kieltäydytään lukemasta salaamatonta tunnistetietomuotoa."
+
+[err_secrets_invalid_scope]
+other = "virheellinen tunnistetietojen laajuusmuoto."
+
+[err_secrets_missing_decryptor]
+other = "paikallisten tunnistetietojen purkaja puuttuu."
+
+[err_secrets_unsupported_file_key]
+other = "tunnistetiedot on sidottu tukemattomaan tiedostoavaimeen."
+
+[err_secrets_missing_encryptor]
+other = "paikallisten tunnistetietojen salaaja puuttuu."
+
+[err_secrets_missing_field]
+other = "salattu tunnistetietokenttä puuttuu"
+
+[err_secrets_unsupported_version]
+other = "tukematon Grok Botin paikallisten tunnistetietojen versio."
+
+[err_secrets_parse_accounts]
+other = "Grok Botin tilitietoja ei voida jäsentää; kirjaudu uudelleen työpöytäsovelluksessa."
+
+[err_secrets_not_found]
+other = "Grok Botin kirjautumistietoja ei löytynyt; kirjaudu ensin työpöytäsovelluksessa."
+
+[err_secrets_read]
+other = "Grok Botin kirjautumistietoja ei voida lukea: {{.Err}}"
+
+[err_secrets_invalid_format]
+other = "Grok Botin kirjautumistietojen muoto on virheellinen."
+
+[err_secrets_no_active_account]
+other = "ei kirjautunutta Grok Bot -tiliä; kirjaudu ensin työpöytäsovelluksessa."
+
+[err_secrets_writeback_missing]
+other = "paikallista tunnistetietotiedostoa ei enää ole; ohitetaan päivitetyn tokenin takaisinkirjoitus."
+
+[err_secrets_writeback_read]
+other = "paikallista tunnistetietotiedostoa ei voida lukea; ohitetaan päivitetyn tokenin takaisinkirjoitus: {{.Err}}"
+
+[err_secrets_writeback_format]
+other = "virheellinen paikallisen tunnistetietotiedoston muoto; ohitetaan päivitetyn tokenin takaisinkirjoitus."
+
+[err_secrets_writeback_account_removed]
+other = "nykyinen tili poistettiin paikallisista tunnistetiedoista; ohitetaan päivitetyn tokenin takaisinkirjoitus."
+
+[err_secrets_writeback_multi_account]
+other = "paikalliset tunnistetiedot siirtyivät usean tilin muotoon; ohitetaan päivitetyn tokenin takaisinkirjoitus."
+
+[err_secrets_missing_path]
+other = "paikallisen tunnistetietotiedoston polku puuttuu."
+
+[err_session_missing]
+other = "kirjautumisistunto puuttuu."
+
+[err_session_expired]
+other = "istunto on vanhentunut; avaa Grok Bot -työpöytäsovellus ja kirjaudu uudelleen."
+
+[err_session_dpop]
+other = "päivitystoken on suojattu työpöydän DPoP-avaimella ja on vanhentunut; päivitä istunto avaamalla Grok Bot -työpöytäsovellus."
+
+[err_session_no_refresh_token]
+other = "istunnolla ei ole päivitystokenia; avaa Grok Bot -työpöytäsovellus ja kirjaudu uudelleen."
+
+[err_refresh_request_prefix]
+other = "tokenin päivityspyyntö epäonnistui: "
+
+[err_refresh_read_prefix]
+other = "tokenin päivitysvastauksen lukeminen epäonnistui: "
+
+[err_refresh_http_failed]
+other = "istunto on vanhentunut ja tokenin päivitys epäonnistui (HTTP {{.Status}}); avaa Grok Bot -työpöytäsovellus ja kirjaudu uudelleen."
+
+[err_refresh_invalid_response]
+other = "tokenin päivitys palautti jäsentämiskelvottoman vastauksen; avaa Grok Bot -työpöytäsovellus ja kirjaudu uudelleen."
+
+[err_refresh_revoked]
+other = "palvelin kumosi istunnon; avaa Grok Bot -työpöytäsovellus ja kirjaudu uudelleen."
+
+[err_refresh_missing_access]
+other = "tokenin päivitysvastaus ei sisältänyt uutta pääsytokenia; avaa Grok Bot -työpöytäsovellus ja kirjaudu uudelleen."
+
+[platform_macos_keychain]
+other = "macOS Avainnippu"
+
+[err_platform_unsupported_appdata]
+other = "automaattinen Grok Botin datahakemiston haku ei ole tuettu tällä alustalla; määritä app_data_dir asetuksissa."
+
+[err_platform_unsupported_secrets]
+other = "salattujen paikallisten Grok Bot -tunnistetietojen lukeminen ei ole tuettu tällä alustalla."
+
+[err_platform_dpapi_empty_key]
+other = "Grok Botin paikallinen salausavain on tyhjä."
+
+[err_platform_dpapi_unprotect]
+other = "nykyinen Windows-käyttäjä ei voi purkaa Grok Botin paikallisen avaimen salausta DPAPI:lla; suorita samalla Windows-tilillä, jolla kirjauduit Grok Botiin."
+
+[err_platform_key_length]
+other = "odottamaton Grok Botin paikallisen avaimen pituus."
+
+[err_platform_windows_appdata]
+other = "Grok Botin datahakemistoa ei voida paikantaa: APPDATA ja käyttäjän kotihakemisto puuttuvat."
+
+[err_platform_darwin_appdata]
+other = "Grok Botin datahakemistoa ei voida paikantaa: käyttäjän kotihakemisto on tuntematon."
+
+[err_platform_linux_appdata]
+other = "Grok Botin datahakemistoa ei voida paikantaa: XDG_CONFIG_HOME ja käyttäjän kotihakemisto puuttuvat."
+
+[err_platform_missing_dpapi]
+other = "Windowsin DPAPI-salauksenpurkufunktio puuttuu."
+
+[err_platform_read_local_state]
+other = "Grok Botin Local State -tiedostoa ei voida lukea: {{.Err}}"
+
+[err_platform_missing_encrypted_key]
+other = "Grok Botin Local State -tiedostosta puuttuu salattu avain."
+
+[err_platform_bad_key_base64]
+other = "virheellinen Base64-muoto Grok Botin salatussa avaimessa."
+
+[err_platform_unsupported_key_format]
+other = "tukematon Grok Botin avaimen salausmuoto (odotettiin DPAPI)."
+
+[err_platform_cred_base64]
+other = "tunnistetietojen Base64-purku epäonnistui."
+
+[err_platform_cred_v10]
+other = "tunnistetiedot eivät vastaa odotettua v10-salausmuotoa."
+
+[err_platform_cred_gcm]
+other = "tunnistetietojen salauksen purku AES-256-GCM:llä epäonnistui."
+
+[err_platform_missing_keyring_reader]
+other = "järjestelmän avainnipun lukija puuttuu."
+
+[err_platform_keyring_empty]
+other = "järjestelmän avainnippu palautti tyhjän salasanan."
+
+[err_platform_cred_format]
+other = "tunnistetiedot eivät vastaa odotettua salausmuotoa."
+
+[err_platform_cred_length]
+other = "virheellinen tunnistetietojen salakirjoituksen pituus."
+
+[err_platform_cred_cbc_utf8]
+other = "virheellinen AES-128-CBC-purettu tunnistetietojen tulos."
+
+[err_platform_cred_cbc]
+other = "tunnistetietojen salauksen purku AES-128-CBC:llä epäonnistui."
+
+[err_platform_keyring_timeout]
+other = "aikakatkaisu luettaessa Grok Botin salaussalasanaa lähteestä {{.Source}}."
+
+[err_platform_keyring_missing_tool]
+other = "työkalua {{.Tool}} ei löydy; Grok Botin salaussalasanaa ei voida lukea lähteestä {{.Source}}."
+
+[err_platform_keyring_read]
+other = "Grok Botin salaussalasanan lukeminen lähteestä {{.Source}} epäonnistui; varmista, että olet kirjautunut Grok Botiin ja avainnippu on avattu."
+
+[err_platform_keyring_not_found]
+other = "Grok Botin salaussalasanaa ei löytynyt lähteestä {{.Source}}."
+
+[asar_meeting_join_consent_notice]
+other = "Varmista asia aina osallistujilta ennen kuin lisäät Botin kokoukseen. Osallistujat näkevät, että Bot litteroi."
+
+[asar_card_title_meeting]
+other = "Kysy ensin osallistujilta"
+
+[asar_approval_sensitive_action]
+other = "Arkaluonteinen toiminto"
+
+[asar_mcp_desc_with_server]
+other = "{{.Description}} palvelussa {{.ServerDisplayName}}"
+
+[asar_mcp_server_tool_dest]
+other = "Käytä palvelun {{.ServerDisplayName}} työkalua {{.ToolName}} (kohde: {{.DestinationHint}})"
+
+[asar_mcp_server_tool]
+other = "Käytä palvelun {{.ServerDisplayName}} työkalua {{.ToolName}}"
+
+[asar_mcp_tool_dest]
+other = "Käytä yhdistetyn palvelun työkalua {{.ToolName}} (kohde: {{.DestinationHint}})"
+
+[asar_mcp_tool]
+other = "Käytä yhdistetyn palvelun työkalua {{.ToolName}}"
+
+[asar_mcp_server]
+other = "Käytä palvelua {{.ServerDisplayName}}"
+
+[asar_mcp_default]
+other = "Käytä yhdistettyä palvelua"
+
+[asar_shell_host_desc_wd]
+other = "{{.Description}} paikallisella tietokoneella kansiossa {{.WorkingDirectory}}"
+
+[asar_shell_host_desc]
+other = "{{.Description}} paikallisella tietokoneella"
+
+[asar_shell_host_wd]
+other = "Suorita komento paikallisella tietokoneella kansiossa {{.WorkingDirectory}}"
+
+[asar_shell_host]
+other = "Suorita komento paikallisella tietokoneella"
+
+[asar_shell_box_desc_wd]
+other = "{{.Description}} Grok Botin tietokoneella kansiossa {{.WorkingDirectory}}"
+
+[asar_shell_box_desc]
+other = "{{.Description}} Grok Botin tietokoneella"
+
+[asar_shell_box_wd]
+other = "Suorita komento Grok Botin tietokoneella kansiossa {{.WorkingDirectory}}"
+
+[asar_shell_box]
+other = "Suorita komento Grok Botin tietokoneella"
+
+[asar_phone_call]
+other = "Soita numeroon {{.Destination}}"
+
+[asar_phone_call_context]
+other = "Jaa konteksti puhelullesi"
+
+[asar_meeting_schedule]
+other = "Ajoita: {{.Meeting}}"
+
+[asar_meeting_join]
+other = "Liity: {{.Meeting}}"
+
+[asar_meeting_instruction]
+other = "Tallenna ohje kokoukseen {{.Meeting}}: “{{.Instruction}}”"
+
+[asar_approval_needed]
+other = "Vaatii hyväksynnän: {{.Resolved}}"
+
+[asar_approval_claim_email]
+other = "Hyväksyntä tarvitaan osoitteen {{.Address}} varaamiseen"
+
+[asar_card_cookie_origin]
+other = "Bot haluaa käyttää olemassa olevia kirjautumistietojasi"
+
+[asar_card_connector_grant]
+other = "Salli {{.Connector}} tälle vuorolle"
+
+[asar_card_virtual_card]
+other = "Hyväksy kortti kauppiaalle {{.MerchantName}}"
+
+[asar_card_publish_proposal]
+other = "Julkaistaanko {{.Slug}}?"
+
+[asar_card_x_money]
+other = "Hyväksy X-sovelluksessa"
+
+[asar_card_wallet_shop]
+other = "Hyväksy Shopissa"
+
+[asar_card_credential_request_default]
+other = "1Password-käyttöoikeuspyyntö"

@@ -1,0 +1,6 @@
+interface:
+  display_name: "Grok Bot Project Specializer"
+  short_description: "Inspect repos, write project .agents/grokbot.md guides, and provision cloud toolchains"
+  default_prompt: "Use $grokbot-specialize to audit target repositories, generate .agents/grokbot.md scenarios and redaction rules, and add missing persistent dependencies to /workspace/toolchains if needed."
+policy:
+  allow_implicit_invocation: true

@@ -1,0 +1,6 @@
+interface:
+  display_name: "Grok Bot CLI Deslopify"
+  short_description: "Survey grokbot-cli for simplifications against DESIGN.md or implement selected cleanups"
+  default_prompt: "Use $deslopify to run a read-only simplification survey of grokbot-cli against DESIGN.md and THREAT-MODEL.md."
+policy:
+  allow_implicit_invocation: true

@@ -1,0 +1,980 @@
+[list_separator]
+other = ", "
+
+[help_usage]
+other = '''grokbot — CLI-клієнт, що використовує локальний сеанс настільного застосунку Grok Bot
+
+Використання
+  grokbot whoami
+  grokbot config [init [--force] | path]
+  grokbot box
+  grokbot agents
+  grokbot create <назва> [опис]
+  grokbot delete --agent <назва-або-id>
+  grokbot send [--agent <назва-або-id>] [--from <bot-відправник> [--to <bot-отримувач>]] [--attach <шлях-до-файлу>]... [--reply-to <id-запису> [--quote <цитата>]] [--wait] [--timeout <секунди>] [<повідомлення>]
+  grokbot agent-send --from <bot-відправник> --to <bot-отримувач> [--reply-to <id-запису>] [--wait] [--timeout <секунди>] <повідомлення>
+  grokbot wait [--agent <назва-або-id>] [--nonce <nonce>] [--timeout <секунди>]
+  grokbot tail [--agent <назва-або-id>] [--limit <кількість>]
+  grokbot stop [--agent <назва-або-id>]
+  grokbot pending [--agent <назва-або-id>]
+  grokbot reply [--agent <назва-або-id>] [--entry <id-запису>] [--wait] [--timeout <секунди>] <варіант-або-текст>
+  grokbot allow [--agent <назва-або-id>] [--entry <id-запису>] [--always] [--wait] [--timeout <секунди>]
+  grokbot deny [--agent <назва-або-id>] [--entry <id-запису>] [--wait] [--timeout <секунди>]
+  grokbot health
+  grokbot call [--backend] <команда> [--body <JSON>] [--unsafe]
+
+Глобальні параметри
+  --config <шлях>       Шлях до файлу конфігурації TOML (за замовчуванням ~/.grokbot/config.toml або GROKBOT_CONFIG)
+  --proxy <проксі>      Перевизначити проксі для цієї команди (http://127.0.0.1:10808, socks5://127.0.0.1:10808, direct, system, env, auto)
+  --lang <мова>         Установити мову інтерфейсу (наприклад, en, zh-CN, ja, auto; також GROKBOT_LANG або config.toml)
+  --debug               Записувати налагоджувальні журнали в stderr (також GROKBOT_DEBUG; з --json або GROKBOT_LOG_FORMAT=json виводить JSONL)
+  --log-level <рівень>  Установити рівень журналювання (silent, warn, debug; також GROKBOT_LOG_LEVEL або config.toml)
+  --json                Виведення у форматі JSON
+
+Примітки
+  Облікові дані зчитуються з локального авторизованого застосунку Grok Bot; токени доступу ніколи не виводяться.
+  agents і create підтримують псевдоніми list і new.
+  Сеанс із позначкою * — це bot, вибраний останнім у настільному застосунку; вказати потрібного bot можна через --agent (або -a).
+  --wait очікує завершення поточного ходу (за замовчуванням --timeout 180s); якщо з’являться очікувані варіанти або картки підтвердження, повертається раніше та виводить їх.
+  allow за замовчуванням схвалює лише цю дію; передайте --always, щоб дозволити подібні дії назавжди; deny відхиляє цю дію.
+'''
+
+[template_config]
+other = '''# Файл конфігурації Grok Bot CLI
+# Шлях за замовчуванням: ~/.grokbot/config.toml
+# Також можна задати через --config <шлях> або змінну середовища GROKBOT_CONFIG
+
+# Каталог даних настільного застосунку Grok Bot (залиште порожнім для шляху ОС за замовчуванням: Windows %APPDATA%\Grok Bot, macOS ~/Library/Application Support/Grok Bot, Linux $XDG_CONFIG_HOME/Grok Bot або ~/.config/Grok Bot)
+app_data_dir = ""
+
+# URL кінцевої точки Connect RPC бекенду
+backend_url = "https://api2.cursor.sh"
+
+# Мова інтерфейсу: залиште порожнім або вкажіть "auto" для вибору за локаллю ОС (якщо мова не підтримується, використовується "en")
+# Також можна перевизначити через --lang <мова> або змінну середовища GROKBOT_LANG
+lang = ""
+
+# Рівень журналювання: якщо порожньо, за замовчуванням "warn" у release-збірках і "debug" у debug-збірках
+# Значення: "silent" (без логів), "warn" (резервні шляхи, відсутній вміст, помилки зворотного запису та таймаути/помилки очікування), "debug" (деталі запитів і потоків)
+# Також можна перевизначити через --debug, --log-level <рівень> або GROKBOT_DEBUG / GROKBOT_LOG_LEVEL (формат задається через GROKBOT_LOG_FORMAT=text|json)
+log_level = ""
+
+[proxy]
+# Режим проксі:
+#   "auto"   - Використовувати url нижче, якщо задано; інакше перевірити HTTPS_PROXY / ALL_PROXY / HTTP_PROXY, системний проксі Windows та поширені локальні порти проксі (за замовчуванням)
+#   "fixed"  - Завжди використовувати url нижче (або окремі перевизначення backend / gateway)
+#   "system" - Зчитувати лише системний проксі Windows (HKCU Internet Settings)
+#   "env"    - Використовувати лише змінні середовища HTTPS_PROXY / ALL_PROXY / HTTP_PROXY / NO_PROXY
+#   "direct" - Підключатися напряму без проксі
+mode = "auto"
+
+# Загальний URL проксі; підтримуються http://, https://, socks5://, socks5h://
+# Приклад: "http://127.0.0.1:10808" або "socks5://127.0.0.1:10808"
+url = ""
+
+# Необов’язково: окремі проксі для бекенду та шлюзу (має пріоритет над mode та url)
+# Приймає URL проксі або "direct" / "system" / "env"; залиште порожнім для використання загальних налаштувань вище
+# backend стосується api2.cursor.sh; gateway стосується шлюзу пісочниці, повернутого EnsureSandBox
+backend = ""
+gateway = ""
+
+# Список винятків через кому або крапку з комою (домени, .суфікс, IP, CIDR, 127.*, <local>)
+no_proxy = "localhost,127.0.0.1,::1"
+'''
+
+[err_invalid_locale]
+other = "непідтримувана мова {{.Value}} (очікувалося \"auto\" або одна з: {{.Supported}})"
+
+[err_invalid_locale_source]
+other = "некоректна мова для {{.Target}}: {{.Value}} (очікувалося \"auto\" або одна з: {{.Supported}})"
+
+[err_wait_session_uninitialized]
+other = "сеанс очікування не ініціалізовано."
+
+[turn_timeout_notice]
+other = "Час очікування вичерпано (віддалене завдання все ще виконується і не було перерване); отримане на цей момент виведення:"
+
+[turn_timeout_hint_nonce]
+other = "Виконайте пізніше grokbot wait --nonce {{.Nonce}}, щоб продовжити отримання результатів."
+
+[turn_timeout_hint_no_nonce]
+other = "Виконайте пізніше grokbot wait, grokbot pending або grokbot tail, щоб перевірити актуальний стан і результати."
+
+[turn_needs_you_notice]
+other = "Поточний хід призупинено, очікуються дії користувача:"
+
+[turn_failure_notice]
+other = "Поточний хід завершився помилкою: {{.Summary}}"
+
+[cmd_config_init_done]
+other = "Записано файл конфігурації за замовчуванням: {{.Path}}"
+
+[config_state_uncreated]
+other = "не створено (використовуються типові значення; виконайте grokbot config init, щоб створити)"
+
+[config_state_loaded]
+other = "завантажено"
+
+[config_line_config]
+other = "Конфігурація    {{.Path}} ({{.State}})"
+
+[config_line_data]
+other = "Дані            {{.AppDataDir}}"
+
+[config_line_backend]
+other = "Бекенд          {{.BackendURL}}"
+
+[config_line_language]
+other = "Мова            {{.Locale}}  [{{.Source}}]"
+
+[config_line_log]
+other = "Журнал          {{.Level}}  [{{.Source}}]"
+
+[config_line_proxy_mode]
+other = "Режим проксі    {{.Mode}}"
+
+[config_line_proxy_backend]
+other = "Проксі бекенду  {{.Proxy}}  [{{.Source}}]"
+
+[config_line_proxy_gateway]
+other = "Проксі шлюзу    {{.Proxy}}  [{{.Source}}]"
+
+[unknown]
+other = "невідомо"
+
+[whoami_no_email]
+other = "(немає email)"
+
+[whoami_line_account]
+other = "Акаунт      {{.Email}}"
+
+[whoami_line_team]
+other = "Команда     {{.TeamID}}"
+
+[whoami_line_expires]
+other = "Дійсний до  {{.Expires}}"
+
+[usage_create]
+other = "використання: grokbot create <назва> [опис]"
+
+[cmd_create_done]
+other = "Створено {{.Name}}  {{.ID}}"
+
+[box_token_missing]
+other = "відсутній"
+
+[box_token_ready]
+other = "наявний"
+
+[box_line_host]
+other = "Хост     {{.Host}}"
+
+[box_line_state]
+other = "Стан     {{.State}}"
+
+[box_line_cluster]
+other = "Кластер  {{.Cluster}}"
+
+[box_line_token]
+other = "Токен    {{.Token}}"
+
+[health_ok]
+other = "Шлюз справний"
+
+[health_unhealthy]
+other = "Шлюз несправний"
+
+[err_agent_send_missing_from]
+other = "необхідно вказати bot-відправника через --from <bot-відправник>."
+
+[err_agent_send_missing_to]
+other = "необхідно вказати bot-отримувача через --to або --agent."
+
+[err_agent_send_no_attach]
+other = "вкладення не підтримуються для повідомлень між bot; приберіть --attach."
+
+[err_agent_send_no_quote]
+other = "--quote не підтримується для повідомлень між bot."
+
+[err_missing_message_text]
+other = "вкажіть текст повідомлення для надсилання."
+
+[err_agent_send_refused]
+other = "бекенд відхилив доставку повідомлення bot: {{.Code}}"
+
+[cmd_agent_send_done]
+other = "Надіслано від {{.From}} до {{.To}} ({{.Code}})"
+
+[err_delete_missing_target]
+other = "для видалення потрібно вказати ціль: grokbot delete --agent <назва-або-id>"
+
+[cmd_delete_done]
+other = "Видалено {{.Name}}"
+
+[cmd_stop_done]
+other = "Зупинено {{.Name}}"
+
+[cmd_stop_not_running]
+other = "{{.Name}} не запущено"
+
+[err_widget_invalid_option]
+other = "некоректний варіант; доступні значення: {{.Options}}"
+
+[usage_reply]
+other = "використання: grokbot reply <варіант-або-текст>"
+
+[err_reply_submit_failed]
+other = "не вдалося надіслати: {{.Reason}}"
+
+[err_reply_not_accepted]
+other = "не вдалося надіслати: сервер не прийняв відповідь."
+
+[cmd_reply_done]
+other = "Надіслано відповідь: {{.Value}}"
+
+[err_card_desktop_only]
+other = "цей запит на підтвердження потрібно обробити в настільному застосунку Grok Bot."
+
+[err_card_missing_request_id]
+other = "у цьому запиті відсутній requestId, надсилання неможливе."
+
+[err_approval_refused]
+other = "сервер відхилив запит на підтвердження: {{.Reason}}"
+
+[err_approval_not_accepted]
+other = "сервер не прийняв запит на підтвердження."
+
+[cmd_allow_done]
+other = "Дозволено {{.EntryID}} ({{.Resolution}})"
+
+[cmd_deny_done]
+other = "Відхилено {{.EntryID}} ({{.Resolution}})"
+
+[err_attach_empty_path]
+other = "вкажіть коректний шлях до файлу для --attach."
+
+[err_send_empty]
+other = "вкажіть текст повідомлення або додайте вкладення через --attach."
+
+[err_quote_requires_reply_to]
+other = "--quote необхідно використовувати разом із --reply-to."
+
+[err_send_failed_reason]
+other = "не вдалося надіслати повідомлення: {{.Reason}}"
+
+[err_send_failed]
+other = "не вдалося надіслати повідомлення."
+
+[err_send_unknown_delivery]
+other = "бекенд повернув невідомий статус доставки: {{.Delivery}}"
+
+[err_send_rejected_code]
+other = "сервер відхилив повідомлення: {{.Code}}"
+
+[err_send_rejected]
+other = "сервер відхилив повідомлення."
+
+[err_send_unconfirmed]
+other = "сервер не підтвердив доставку повідомлення."
+
+[cmd_send_done]
+other = "Надіслано до {{.Name}}"
+
+[usage_call_backend]
+other = "використання: grokbot call --backend <метод> [--body <JSON>] [--unsafe]"
+
+[usage_call]
+other = "використання: grokbot call [--backend] <команда> [--body <JSON>] [--unsafe]"
+
+[err_call_unsafe_backend]
+other = "метод бекенду {{.Name}} змінює стан сервера або зчитує конфіденційні облікові дані; додайте --unsafe для виконання."
+
+[err_call_unsafe_gateway]
+other = "команда {{.Name}} змінює стан хоста або облікові дані; додайте --unsafe для виконання."
+
+[err_body_invalid_json]
+other = "--body не є коректним JSON."
+
+[err_body_must_be_object]
+other = "--body для викликів --backend має бути об’єктом JSON."
+
+[err_flag_empty]
+other = "{{.Flag}} не може бути порожнім."
+
+[err_canceled]
+other = "операцію скасовано."
+
+[err_timeout_out_of_range]
+other = "--timeout виходить за допустимі межі."
+
+[err_unknown_command]
+other = "невідома команда: {{.Command}}. Виконайте grokbot help, щоб переглянути довідку."
+
+[err_flag_invalid_bool]
+other = "некоректне значення для {{.Flag}}: {{.Value}} (очікувалося: true, false)."
+
+[err_flag_unknown]
+other = "невідомий прапорець: {{.Flag}}."
+
+[err_flag_missing_value]
+other = "прапорець {{.Flag}} потребує значення."
+
+[err_flag_positive_int]
+other = "--{{.Flag}} має бути додатним цілим числом."
+
+[err_flag_positive_float]
+other = "--{{.Flag}} має бути додатним числом."
+
+[err_home_dir_unknown]
+other = "не вдається визначити домашній каталог користувача; вкажіть шлях до файлу конфігурації через --config."
+
+[err_config_read]
+other = "не вдається прочитати файл конфігурації {{.Path}}: {{.Err}}"
+
+[err_config_parse]
+other = "не вдалося розібрати файл конфігурації {{.Path}}: {{.Err}}"
+
+[err_config_unknown_keys]
+other = "файл конфігурації {{.Path}} містить невідомі ключі: {{.Keys}}"
+
+[err_config_lang]
+other = "lang: {{.Err}}"
+
+[err_config_log_level]
+other = "log_level: {{.Err}}"
+
+[err_proxy_flag_invalid]
+other = "некоректне значення --proxy: {{.Err}}"
+
+[err_proxy_mode_invalid]
+other = "некоректний proxy.mode: {{.Value}} (очікувалося: auto, fixed, system, env, direct)"
+
+[err_proxy_url_invalid]
+other = "некоректний proxy.url: {{.Err}}"
+
+[err_proxy_fixed_requires_url]
+other = "proxy.mode \"fixed\" вимагає proxy.url (або proxy.backend / proxy.gateway)."
+
+[err_proxy_target_invalid]
+other = "некоректне значення {{.Field}}: {{.Err}}"
+
+[err_config_exists]
+other = "файл конфігурації вже існує: {{.Path}} (додайте --force для перезапису)"
+
+[err_config_mkdir]
+other = "не вдалося створити каталог конфігурації: {{.Err}}"
+
+[err_config_write]
+other = "не вдалося записати файл конфігурації: {{.Err}}"
+
+[err_log_level_invalid]
+other = "некоректний рівень журналювання {{.Value}} (очікувалося: silent, warn, debug)"
+
+[err_env_debug_invalid]
+other = "некоректне значення GROKBOT_DEBUG: {{.Value}} (очікувалося: 0, 1, true, false, json)"
+
+[err_env_log_level]
+other = "некоректне значення GROKBOT_LOG_LEVEL: {{.Err}}"
+
+[err_flag_log_level]
+other = "некоректне значення --log-level: {{.Err}}"
+
+[err_env_log_format_invalid]
+other = "некоректне значення GROKBOT_LOG_FORMAT: {{.Value}} (очікувалося: text, json)"
+
+[err_proxy_empty]
+other = "URL проксі порожній"
+
+[err_proxy_invalid_format]
+other = "некоректний формат URL проксі"
+
+[err_proxy_unsupported_scheme]
+other = "непідтримувана схема проксі {{.Scheme}} (підтримуються: http, https, socks5, socks5h)"
+
+[err_proxy_missing_host]
+other = "в URL проксі відсутнє ім’я хоста"
+
+[err_proxy_env_invalid]
+other = "некоректний URL проксі у змінній середовища {{.Var}}: {{.Err}}"
+
+[err_proxy_windows_invalid]
+other = "некоректний URL системного проксі Windows: {{.Err}}"
+
+[err_no_agents_available]
+other = "немає доступних bot; створіть одного через grokbot create або в настільному застосунку Grok Bot."
+
+[err_multiple_agents_no_default]
+other = "доступно кілька bot, але жоден не вибраний у настільному застосунку; вкажіть ціль через --agent <назва-або-id>."
+
+[err_ambiguous_agent_id]
+other = "запиту {{.Query}} відповідає кілька bot; вкажіть ціль за ID."
+
+[err_ambiguous_agent_exact_or_id]
+other = "запиту {{.Query}} відповідає кілька bot; вкажіть повну назву або ID."
+
+[err_agent_not_found]
+other = "не знайдено bot, що відповідає {{.Query}}. Виконайте grokbot agents для перегляду доступних bot."
+
+[agent_state_running]
+other = "виконується"
+
+[agent_state_pending]
+other = "очікує"
+
+[agent_state_idle]
+other = "простоює"
+
+[agent_badge_group]
+other = "[група] "
+
+[agents_empty]
+other = "Немає доступних сеансів."
+
+[agent_unnamed]
+other = "(без назви)"
+
+[agent_list_row]
+other = "{{.Mark}} {{.Badge}}{{.Name}}\t{{.State}}\tнепрочитано {{.Unread}}\t{{.ID}}"
+
+[card_title_widget]
+other = "Оберіть варіант"
+
+[card_title_local_tool]
+other = "Дозвіл локального інструменту"
+
+[card_title_auto_review]
+other = "Потрібне підтвердження"
+
+[card_title_desktop]
+other = "Підтвердження у настільному застосунку"
+
+[card_heading_with_author]
+other = "{{.Index}}. {{.Title}} ({{.Author}})  {{.EntryID}}"
+
+[cards_none]
+other = "Немає запитів в очікуванні."
+
+[err_cards_none]
+other = "немає запитів в очікуванні."
+
+[err_card_not_found]
+other = "запис {{.EntryID}} не знайдено."
+
+[err_cards_multiple]
+other = "є кілька запитів в очікуванні; виконайте grokbot pending, щоб переглянути їх, і вкажіть --entry <id>."
+
+[speaker_bot_pair]
+other = "bot {{.From}} -> {{.To}}"
+
+[speaker_from_bot]
+other = "від bot {{.From}}"
+
+[speaker_to_bot]
+other = "до bot {{.To}}"
+
+[speaker_user]
+other = "Користувач"
+
+[attachment_unnamed_file]
+other = "файл без назви"
+
+[attachment_line]
+other = "[вкладення] {{.Name}}{{.Dim}}"
+
+[attachment_line_path]
+other = "[вкладення] {{.Name}}{{.Dim}}  {{.Path}}"
+
+[attachment_alt_line]
+other = "Опис: {{.Alt}}"
+
+[attachment_unnamed_user]
+other = "вкладення без назви"
+
+[speaker_notice]
+other = "Системне сповіщення"
+
+[visualization_title]
+other = "[діаграма] {{.Title}}"
+
+[visualization_empty]
+other = "[діаграма]"
+
+[widget_replied]
+other = "Надіслано відповідь: {{.Answer}}"
+
+[tail_empty]
+other = "(немає повідомлень для відображення)"
+
+[turn_no_new_text]
+other = "(у цьому ході немає нових текстових відповідей)"
+
+[err_use_box_too_many_uploads]
+other = "занадто багато одночасних завантажень; повторіть спробу пізніше"
+
+[err_use_box_team_unavailable]
+other = "командне середовище недоступне"
+
+[err_use_box_computer_unreachable]
+other = "хост недосяжний"
+
+[err_use_box_server_write_failed]
+other = "серверу не вдалося записати вкладення"
+
+[err_attach_refusal_too_large]
+other = "розмір файлу перевищує обмеження"
+
+[err_attach_refusal_agent_full]
+other = "сховище вкладень для цього сеансу заповнене"
+
+[err_attach_refusal_expired]
+other = "сеанс завантаження минув"
+
+[err_attach_refusal_incomplete]
+other = "частини завантаження неповні"
+
+[err_attach_refusal_size_mismatch]
+other = "завантажений розмір не збігається із заявленим"
+
+[err_attach_refusal_not_an_image]
+other = "файл не є коректним зображенням"
+
+[err_attach_refusal_target_changed]
+other = "цільовий сеанс змінився"
+
+[err_attach_refusal_unsupported_type]
+other = "непідтримуваний тип файлу"
+
+[err_error_code]
+other = "код помилки {{.Code}}"
+
+[err_attach_missing_put_url]
+other = "відсутній URL завантаження до об’єктного сховища."
+
+[err_attach_chunks_no_path]
+other = "частинне завантаження на бекенд не повернуло шлях вкладення."
+
+[err_attach_presign_single]
+other = "не вдалося отримати URL завантаження для вкладення {{.File}}: {{.Err}}"
+
+[err_attach_put_failed]
+other = "не вдалося завантажити вкладення {{.File}} до об’єктного сховища: {{.Err}}"
+
+[err_attach_presign_parts]
+other = "не вдалося отримати URL-адреси багаточастинного завантаження для вкладення {{.File}}: {{.Err}}"
+
+[err_attach_refused]
+other = "бекенд відхилив завантаження вкладення {{.File}}: {{.Reason}}"
+
+[err_attach_missing_part_url]
+other = "бекенд не повернув URL завантаження для частини {{.Part}} вкладення {{.File}}."
+
+[err_attach_put_part_failed]
+other = "не вдалося завантажити частину {{.Part}} вкладення {{.File}} до об’єктного сховища: {{.Err}}"
+
+[err_attach_stat]
+other = "не вдається отримати відомості про файл вкладення {{.Path}}: {{.Err}}"
+
+[err_attach_is_dir]
+other = "шлях до вкладення не може бути каталогом: {{.Path}}"
+
+[err_attach_too_large]
+other = "файл вкладення {{.Path}} перевищує обмеження розміру 256 МіБ."
+
+[err_attach_invalid_name]
+other = "некоректне ім’я файлу вкладення: {{.Path}}"
+
+[err_attach_read]
+other = "не вдалося прочитати файл вкладення {{.Path}}: {{.Err}}"
+
+[err_attach_begin]
+other = "не вдалося розпочати завантаження вкладення {{.File}}: {{.Err}}"
+
+[err_request_refused]
+other = "запит відхилено"
+
+[err_attach_chunk_failed]
+other = "не вдалося завантажити вкладення {{.File}}: {{.Err}}"
+
+[err_attach_unsupported_mode]
+other = "бекенд повернув непідтримуваний режим завантаження вкладення: {{.Mode}}"
+
+[err_attach_403_fallback]
+other = "завантаження вкладення {{.File}} до об’єктного сховища повернуло HTTP 403, а резервне частинне завантаження на бекенд зазнало невдачі: {{.Err}}"
+
+[err_attach_complete]
+other = "не вдалося завершити завантаження вкладення {{.File}}: {{.Err}}"
+
+[err_attach_save_refused]
+other = "бекенд відхилив збереження вкладення {{.File}}: {{.Reason}}"
+
+[err_attach_missing_alias]
+other = "бекенд не повернув збережений шлях для вкладення {{.File}}."
+
+[err_response_too_large]
+one = "тіло відповіді перевищує обмеження розміру ({{.Limit}} байт)."
+few = "тіло відповіді перевищує обмеження розміру ({{.Limit}} байти)."
+many = "тіло відповіді перевищує обмеження розміру ({{.Limit}} байтів)."
+other = "тіло відповіді перевищує обмеження розміру ({{.Limit}} байта)."
+
+[err_server_refused]
+other = "запит відхилено сервером"
+
+[err_colon_prefix]
+other = "{{.Prefix}}: "
+
+[err_request_failed_prefix]
+other = "помилка запиту до {{.Target}}: "
+
+[err_prefix_read_response]
+other = "{{.Prefix}}: не вдалося прочитати відповідь: "
+
+[err_read_response_prefix]
+other = "помилка читання відповіді від {{.Target}}: "
+
+[err_connect_host_prefix]
+other = "не вдається підключитися до хоста Grok Bot"
+
+[err_target_failed_detail]
+other = "збій {{.Target}}: {{.Detail}}"
+
+[err_request_failed_simple]
+other = "помилка запиту до {{.Target}}"
+
+[err_host_connect_detail]
+other = "не вдається підключитися до хоста Grok Bot: {{.Detail}}"
+
+[err_missing_gateway_url]
+other = "бекенд не повернув URL шлюзу Grok Bot."
+
+[box_invalid_host]
+other = "(некоректний хост)"
+
+[err_stream_frame_too_large]
+other = "фрейм потоку бекенду перевищує обмеження розміру."
+
+[err_stream_unsupported_flags]
+other = "потік бекенду містить непідтримувані прапорці фрейма: 0x{{.Flags}}"
+
+[err_stream_decompress]
+other = "не вдалося розпакувати фрейм потоку бекенду: {{.Err}}"
+
+[err_stream_decompress_read]
+other = "не вдалося прочитати розпакований фрейм потоку бекенду: {{.Err}}"
+
+[err_stream_decompress_verify]
+other = "не вдалося перевірити розпакований фрейм потоку бекенду: {{.Err}}"
+
+[err_stream_json_parse]
+other = "не вдалося розібрати JSON у фреймі потоку бекенду: {{.Err}}"
+
+[err_missing_backend_params]
+other = "відсутні параметри підключення до бекенду."
+
+[err_missing_watch_agent_ids]
+other = "відсутні ідентифікатори цільових сеансів для відстеження."
+
+[err_connect_prefix]
+other = "не вдалося підключитися до {{.Target}}: "
+
+[err_connect_detail]
+other = "не вдалося підключитися до {{.Target}}: {{.Detail}}"
+
+[err_stream_stalled]
+other = "потік подій бекенду завис; повторне підключення."
+
+[err_sse_connect_http]
+other = "помилка підключення до /events (HTTP {{.Status}}): {{.Detail}}"
+
+[err_sse_event_too_large]
+one = "SSE-подія шлюзу перевищує обмеження розміру ({{.Limit}} байт)."
+few = "SSE-подія шлюзу перевищує обмеження розміру ({{.Limit}} байти)."
+many = "SSE-подія шлюзу перевищує обмеження розміру ({{.Limit}} байтів)."
+other = "SSE-подія шлюзу перевищує обмеження розміру ({{.Limit}} байта)."
+
+[card_desktop_fallback_detail]
+other = "Цей запит потрібно обробити в настільному застосунку Grok Bot."
+
+[turn_failure_default]
+other = "Хід завершився помилкою."
+
+[err_base64_empty]
+other = "порожній вміст"
+
+[err_base64_decode]
+other = "помилка декодування Base64"
+
+[err_no_gateway_or_backend]
+other = "немає доступного підключення до шлюзу або бекенду."
+
+[err_delete_no_gateway]
+other = "не вдалося видалити {{.Name}}: немає зв’язку зі шлюзом пісочниці для видалення локального запису."
+
+[err_delete_gateway_refused]
+other = "не вдалося видалити {{.Name}}: шлюз відхилив запит на видалення."
+
+[err_delete_failed_err]
+other = "не вдалося видалити {{.Name}}: {{.Err}}"
+
+[err_delete_still_present]
+other = "не вдалося видалити {{.Name}}: bot все ще присутній у списку."
+
+[err_secrets_plaintext]
+other = "відмовлено в читанні незашифрованого формату облікових даних."
+
+[err_secrets_invalid_scope]
+other = "некоректний формат області дії облікових даних."
+
+[err_secrets_missing_decryptor]
+other = "відсутній локальний дешифратор облікових даних."
+
+[err_secrets_unsupported_file_key]
+other = "облікові дані прив’язані до непідтримуваного ключа файлу."
+
+[err_secrets_missing_encryptor]
+other = "відсутній локальний шифратор облікових даних."
+
+[err_secrets_missing_field]
+other = "відсутнє зашифроване поле облікових даних"
+
+[err_secrets_unsupported_version]
+other = "непідтримувана версія локальних облікових даних Grok Bot."
+
+[err_secrets_parse_accounts]
+other = "не вдається розібрати дані акаунта Grok Bot; увійдіть повторно в настільному застосунку."
+
+[err_secrets_not_found]
+other = "дані входу Grok Bot не знайдено; спочатку увійдіть у настільному застосунку."
+
+[err_secrets_read]
+other = "не вдається прочитати дані входу Grok Bot: {{.Err}}"
+
+[err_secrets_invalid_format]
+other = "некоректний формат даних входу Grok Bot."
+
+[err_secrets_no_active_account]
+other = "немає авторизованого акаунта Grok Bot; спочатку увійдіть у настільному застосунку."
+
+[err_secrets_writeback_missing]
+other = "локальний файл облікових даних більше не існує; зворотний запис оновленого токена пропущено."
+
+[err_secrets_writeback_read]
+other = "не вдається прочитати локальний файл облікових даних; зворотний запис оновленого токена пропущено: {{.Err}}"
+
+[err_secrets_writeback_format]
+other = "некоректний формат локального файлу облікових даних; зворотний запис оновленого токена пропущено."
+
+[err_secrets_writeback_account_removed]
+other = "поточний акаунт видалено з локальних облікових даних; зворотний запис оновленого токена пропущено."
+
+[err_secrets_writeback_multi_account]
+other = "локальні облікові дані перейшли на багатоакаунтний формат; зворотний запис оновленого токена пропущено."
+
+[err_secrets_missing_path]
+other = "відсутній шлях до локального файлу облікових даних."
+
+[err_session_missing]
+other = "відсутній сеанс входу."
+
+[err_session_expired]
+other = "термін дії сеансу минув; відкрийте настільний застосунок Grok Bot і увійдіть знову."
+
+[err_session_dpop]
+other = "токен оновлення захищено настільним DPoP і його термін дії минув; відкрийте настільний застосунок Grok Bot, щоб оновити сеанс."
+
+[err_session_no_refresh_token]
+other = "у сеансі відсутній токен оновлення; відкрийте настільний застосунок Grok Bot і увійдіть знову."
+
+[err_refresh_request_prefix]
+other = "помилка запиту оновлення токена: "
+
+[err_refresh_read_prefix]
+other = "не вдалося прочитати відповідь оновлення токена: "
+
+[err_refresh_http_failed]
+other = "термін дії сеансу минув, і оновлення токена не вдалося (HTTP {{.Status}}); відкрийте настільний застосунок Grok Bot і увійдіть знову."
+
+[err_refresh_invalid_response]
+other = "оновлення токена повернуло нечитабельну відповідь; відкрийте настільний застосунок Grok Bot і увійдіть знову."
+
+[err_refresh_revoked]
+other = "сервер відкликав сеанс; відкрийте настільний застосунок Grok Bot і увійдіть знову."
+
+[err_refresh_missing_access]
+other = "відповідь оновлення токена не містила нового токена доступу; відкрийте настільний застосунок Grok Bot і увійдіть знову."
+
+[platform_macos_keychain]
+other = "В’язка ключів macOS"
+
+[err_platform_unsupported_appdata]
+other = "автоматичний пошук каталогу даних Grok Bot не підтримується на цій платформі; вкажіть app_data_dir у конфігурації."
+
+[err_platform_unsupported_secrets]
+other = "читання зашифрованих локальних облікових даних Grok Bot не підтримується на цій платформі."
+
+[err_platform_dpapi_empty_key]
+other = "локальний ключ шифрування Grok Bot порожній."
+
+[err_platform_dpapi_unprotect]
+other = "поточний користувач Windows не може розшифрувати локальний ключ Grok Bot через DPAPI; запустіть під тим самим обліковим записом Windows, який використовувався для входу в Grok Bot."
+
+[err_platform_key_length]
+other = "неочікувана довжина локального ключа Grok Bot."
+
+[err_platform_windows_appdata]
+other = "не вдається знайти каталог даних Grok Bot: не задано ні APPDATA, ні домашній каталог користувача."
+
+[err_platform_darwin_appdata]
+other = "не вдається знайти каталог даних Grok Bot: домашній каталог користувача невідомий."
+
+[err_platform_linux_appdata]
+other = "не вдається знайти каталог даних Grok Bot: не задано ні XDG_CONFIG_HOME, ні домашній каталог користувача."
+
+[err_platform_missing_dpapi]
+other = "відсутня функція розшифрування Windows DPAPI."
+
+[err_platform_read_local_state]
+other = "не вдається прочитати Local State застосунку Grok Bot: {{.Err}}"
+
+[err_platform_missing_encrypted_key]
+other = "у Local State застосунку Grok Bot відсутній зашифрований ключ."
+
+[err_platform_bad_key_base64]
+other = "некоректний формат Base64 у зашифрованому ключі Grok Bot."
+
+[err_platform_unsupported_key_format]
+other = "непідтримуваний формат шифрування ключа Grok Bot (очікувався DPAPI)."
+
+[err_platform_cred_base64]
+other = "помилка декодування Base64 облікових даних."
+
+[err_platform_cred_v10]
+other = "облікові дані не відповідають очікуваному формату шифрування v10."
+
+[err_platform_cred_gcm]
+other = "не вдалося розшифрувати облікові дані за допомогою AES-256-GCM."
+
+[err_platform_missing_keyring_reader]
+other = "відсутній зчитувач системного сховища ключів."
+
+[err_platform_keyring_empty]
+other = "системне сховище ключів повернуло порожній пароль."
+
+[err_platform_cred_format]
+other = "облікові дані не відповідають очікуваному формату шифрування."
+
+[err_platform_cred_length]
+other = "некоректна довжина шифротексту облікових даних."
+
+[err_platform_cred_cbc_utf8]
+other = "некоректний результат розшифрування облікових даних AES-128-CBC."
+
+[err_platform_cred_cbc]
+other = "не вдалося розшифрувати облікові дані за допомогою AES-128-CBC."
+
+[err_platform_keyring_timeout]
+other = "вичерпано час очікування читання пароля шифрування Grok Bot з {{.Source}}."
+
+[err_platform_keyring_missing_tool]
+other = "{{.Tool}} не знайдено; неможливо прочитати пароль шифрування Grok Bot з {{.Source}}."
+
+[err_platform_keyring_read]
+other = "не вдалося прочитати пароль шифрування Grok Bot з {{.Source}}; переконайтеся, що виконано вхід у Grok Bot і сховище ключів розблоковане."
+
+[err_platform_keyring_not_found]
+other = "пароль шифрування Grok Bot не знайдено в {{.Source}}."
+
+[asar_meeting_join_consent_notice]
+other = "Завжди попереджайте учасників, перш ніж додавати Bot на зустріч. Учасники бачать, що Bot робить транскрипцію."
+
+[asar_card_title_meeting]
+other = "Спершу попередьте учасників"
+
+[asar_approval_sensitive_action]
+other = "Важлива дія"
+
+[asar_mcp_desc_with_server]
+other = "{{.Description}} через {{.ServerDisplayName}}"
+
+[asar_mcp_server_tool_dest]
+other = "Використати інструмент {{.ToolName}} сервісу {{.ServerDisplayName}} для {{.DestinationHint}}"
+
+[asar_mcp_server_tool]
+other = "Використати інструмент {{.ToolName}} сервісу {{.ServerDisplayName}}"
+
+[asar_mcp_tool_dest]
+other = "Використати інструмент {{.ToolName}} підключеного сервісу для {{.DestinationHint}}"
+
+[asar_mcp_tool]
+other = "Використати інструмент {{.ToolName}} підключеного сервісу"
+
+[asar_mcp_server]
+other = "Використати {{.ServerDisplayName}}"
+
+[asar_mcp_default]
+other = "Використати підключений сервіс"
+
+[asar_shell_host_desc_wd]
+other = "{{.Description}} на вашому локальному комп’ютері з каталогу {{.WorkingDirectory}}"
+
+[asar_shell_host_desc]
+other = "{{.Description}} на вашому локальному комп’ютері"
+
+[asar_shell_host_wd]
+other = "Виконати команду на вашому локальному комп’ютері в папці {{.WorkingDirectory}}"
+
+[asar_shell_host]
+other = "Виконати команду на вашому локальному комп’ютері"
+
+[asar_shell_box_desc_wd]
+other = "{{.Description}} на комп’ютері Grok Bot із каталогу {{.WorkingDirectory}}"
+
+[asar_shell_box_desc]
+other = "{{.Description}} на комп’ютері Grok Bot"
+
+[asar_shell_box_wd]
+other = "Виконати команду на комп’ютері Grok Bot у папці {{.WorkingDirectory}}"
+
+[asar_shell_box]
+other = "Виконати команду на комп’ютері Grok Bot"
+
+[asar_phone_call]
+other = "Зателефонувати на номер {{.Destination}}"
+
+[asar_phone_call_context]
+other = "Передати контекст у дзвінок"
+
+[asar_meeting_schedule]
+other = "Запланувати: {{.Meeting}}"
+
+[asar_meeting_join]
+other = "Приєднатися: {{.Meeting}}"
+
+[asar_meeting_instruction]
+other = "Зберегти інструкцію для зустрічі {{.Meeting}}: «{{.Instruction}}»"
+
+[asar_approval_needed]
+other = "Потрібне підтвердження: {{.Resolved}}"
+
+[asar_approval_claim_email]
+other = "Потрібне схвалення, щоб зайняти {{.Address}}"
+
+[asar_card_cookie_origin]
+other = "Bot хоче використати ваші наявні сеанси входу"
+
+[asar_card_connector_grant]
+other = "Дозволити {{.Connector}} для цього ходу"
+
+[asar_card_virtual_card]
+other = "Схвалити картку для {{.MerchantName}}"
+
+[asar_card_publish_proposal]
+other = "Опублікувати {{.Slug}}?"
+
+[asar_card_x_money]
+other = "Схваліть у застосунку X"
+
+[asar_card_wallet_shop]
+other = "Схвалити в Shop"
+
+[asar_card_credential_request_default]
+other = "Запит доступу 1Password"

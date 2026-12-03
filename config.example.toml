@@ -1,0 +1,40 @@
+# Grok Bot CLI configuration file
+# Default path: ~/.grokbot/config.toml
+# Can also be set via --config <path> or the GROKBOT_CONFIG environment variable
+
+# Grok Bot desktop data directory (leave empty for OS default: Windows %APPDATA%\Grok Bot, macOS ~/Library/Application Support/Grok Bot, Linux $XDG_CONFIG_HOME/Grok Bot or ~/.config/Grok Bot)
+app_data_dir = ""
+
+# Backend Connect RPC endpoint URL
+backend_url = "https://api2.cursor.sh"
+
+# Display language: leave empty or set to "auto" to follow the OS locale (falls back to "en" if unsupported)
+# Can also be overridden via --lang <locale> or the GROKBOT_LANG environment variable
+lang = ""
+
+# Log level: empty defaults to "warn" in release builds and "debug" in debug builds
+# Values: "silent" (no logs), "warn" (fallbacks, missing content, writeback failures, and wait timeouts/errors), "debug" (request and stream details)
+# Can also be overridden via --debug, --log-level <level>, or GROKBOT_DEBUG / GROKBOT_LOG_LEVEL (set format via GROKBOT_LOG_FORMAT=text|json)
+log_level = ""
+
+[proxy]
+# Proxy mode:
+#   "auto"   - Use url below if set; otherwise check HTTPS_PROXY / ALL_PROXY / HTTP_PROXY, Windows system proxy, and common local proxy ports (default)
+#   "fixed"  - Always use url below (or separate backend / gateway overrides)
+#   "system" - Read Windows system proxy only (HKCU Internet Settings)
+#   "env"    - Use HTTPS_PROXY / ALL_PROXY / HTTP_PROXY / NO_PROXY environment variables only
+#   "direct" - Connect directly without any proxy
+mode = "auto"
+
+# General proxy URL; supports http://, https://, socks5://, socks5h://
+# Example: "http://127.0.0.1:10808" or "socks5://127.0.0.1:10808"
+url = ""
+
+# Optional: specify separate proxies for backend and gateway (takes precedence over mode and url)
+# Accepts a proxy URL, or "direct" / "system" / "env"; leave empty to use the general settings above
+# backend targets api2.cursor.sh; gateway targets the sandbox gateway returned by EnsureSandBox
+backend = ""
+gateway = ""
+
+# Comma- or semicolon-separated bypass list (domains, .suffix, IPs, CIDRs, 127.*, <local>)
+no_proxy = "localhost,127.0.0.1,::1"

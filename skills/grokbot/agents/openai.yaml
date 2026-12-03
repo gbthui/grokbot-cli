@@ -1,0 +1,6 @@
+interface:
+  display_name: "Grok Bot Cloud Runtime"
+  short_description: "Offload background research, blind reviews, Linux runs, and routines to Grok Bot via grokbot CLI"
+  default_prompt: "Use $grokbot to offload background blind reviews, live X/web research, overseas network checks, cloud Linux tests, or persistent workspace tasks to Grok Bot's cloud runtime without blocking local work."
+policy:
+  allow_implicit_invocation: true

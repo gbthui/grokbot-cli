@@ -1,0 +1,40 @@
+# Grok Bot CLI 配置文件
+# 默认读取路径: ~/.grokbot/config.toml
+# 也可通过命令行参数 --config <路径> 或环境变量 GROKBOT_CONFIG 指定
+
+# Grok Bot 桌面端数据目录（留空则按系统默认读取：Windows %APPDATA%\Grok Bot、macOS ~/Library/Application Support/Grok Bot、Linux $XDG_CONFIG_HOME/Grok Bot 或 ~/.config/Grok Bot）
+app_data_dir = ""
+
+# 后端 Connect RPC 服务地址
+backend_url = "https://api2.cursor.sh"
+
+# 界面语言：留空或设为 "auto" 时按系统语言自动选择（未匹配时默认英文 "en"）
+# 也可通过命令行 --lang <语言> 或环境变量 GROKBOT_LANG 覆盖
+lang = ""
+
+# 日志级别：留空时 release 构建默认为 "warn"，debug 构建默认为 "debug"
+# 可选值："silent"（不输出日志）、"warn"（仅输出回退、内容缺失、写回失败及等待超时/出错警告）、"debug"（输出请求与事件流详情）
+# 也可通过命令行 --debug、--log-level <级别> 或环境变量 GROKBOT_DEBUG / GROKBOT_LOG_LEVEL 覆盖（日志格式可通过 GROKBOT_LOG_FORMAT 指定 text 或 json）
+log_level = ""
+
+[proxy]
+# 代理模式：
+#   "auto"   - 优先使用下方 url；留空时依次检查环境变量 HTTPS_PROXY / ALL_PROXY / HTTP_PROXY、Windows 系统代理与本机常见代理端口（默认）
+#   "fixed"  - 强制使用下方配置的 url（或 backend / gateway 的单独配置）
+#   "system" - 仅读取 Windows 系统代理（HKCU Internet Settings）
+#   "env"    - 仅使用环境变量 HTTPS_PROXY / ALL_PROXY / HTTP_PROXY / NO_PROXY
+#   "direct" - 强制直连，不使用任何代理
+mode = "auto"
+
+# 通用代理地址，支持 http://、https://、socks5://、socks5h://
+# 例如: "http://127.0.0.1:10808" 或 "socks5://127.0.0.1:10808"
+url = ""
+
+# 可选：分别为后端和网关指定代理（优先级高于 mode 和 url）
+# 可填代理 URL，或 "direct" / "system" / "env"；留空则使用上面的通用配置
+# backend 对应 api2.cursor.sh，gateway 对应 EnsureSandBox 返回的沙盒网关
+backend = ""
+gateway = ""
+
+# 绕过代理的目标列表（逗号或分号分隔，支持域名、.后缀、IP、CIDR、127.*、<local>）
+no_proxy = "localhost,127.0.0.1,::1"
